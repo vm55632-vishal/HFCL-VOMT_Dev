@@ -40,6 +40,7 @@ import {
 } from '@vop/shared';
 import { Prisma } from '@prisma/client';
 import { TtlCache } from '../common/ttl-cache';
+import { matchHolderName } from '../verification/pan-verification.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { FieldEncryptionService } from '../crypto/field-encryption.service';
@@ -113,13 +114,22 @@ export function sanitiseRegistry(
   delete out.pan; // never expose the full PAN number
   delete out.cached;
   const details = payload.details as Record<string, unknown> | undefined;
-  if (kind === 'bank' && details) {
-    const acct = String(details.accountNumber ?? '');
-    const { bankRRN: _rrn, message: _msg, accountNumber: _acct, ...rest } = details;
-    void _rrn;
-    void _msg;
-    void _acct;
-    out.details = { ...rest, accountNumber: acct ? '••••' + acct.slice(-4) : undefined };
+  if (kind === 'bank') {
+    // The captured bank result is the provider profile itself ({ accountNumber, holderName, … });
+    // older captures nest it under `details`. Either way only a masked profile goes out.
+    const d = details ?? payload;
+    const acct = String(d.accountNumber ?? '');
+    return {
+      active: d.active,
+      details: {
+        holderName: d.holderName,
+        ifsc: d.ifsc,
+        active: d.active,
+        activeStatus: d.activeStatus,
+        reason: d.reason,
+        accountNumber: acct ? '••••' + acct.slice(-4) : undefined,
+      },
+    };
   }
   if (kind === 'pan' && payload.fields) {
     const {
@@ -758,6 +768,16 @@ export class CasesService {
       }),
     );
     delete out.responses;
+    // Bank holder name vs the vendor's PAN / legal / trade name, the same rule the intake form uses.
+    const bankReg = registry.bank as { details?: { holderName?: string } } | undefined;
+    const panReg = registry.pan as { fields?: { name?: string } } | undefined;
+    if (bankReg?.details?.holderName) {
+      (bankReg as Record<string, unknown>).nameMatch = matchHolderName(bankReg.details.holderName, {
+        panName: panReg?.fields?.name,
+        legalName: (out.legalName as string | undefined) ?? undefined,
+        tradeName: (out.tradeName as string | undefined) ?? undefined,
+      });
+    }
     out.registry = registry;
     delete out.panEnc;
     delete out.panBlindIndex;

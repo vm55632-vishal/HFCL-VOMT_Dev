@@ -129,7 +129,16 @@ export interface VendorDetailsData {
     };
     bank?: {
       verified?: boolean;
-      details?: { holderName?: string; active?: boolean; accountNumber?: string; ifsc?: string };
+      details?: {
+        holderName?: string;
+        active?: boolean;
+        activeStatus?: string;
+        reason?: string;
+        accountNumber?: string;
+        ifsc?: string;
+      };
+      /** Bank holder name compared with the PAN / legal / trade name. */
+      nameMatch?: { score: number; matched: boolean; matchedAgainst?: string; bestName?: string };
     };
     msme?: {
       verified?: boolean;

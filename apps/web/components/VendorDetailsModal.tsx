@@ -86,6 +86,7 @@ export default function VendorDetailsModal({
   const gst = r.gst?.details;
   const msme = r.msme?.details;
   const bank = r.bank?.details;
+  const bankMatch = r.bank?.nameMatch;
   const pan = r.pan?.fields;
   const panStatus = pan?.panStatus ?? r.pan?.status ?? undefined;
   const gstVerified = !!(r.gst?.verified || /active|verified/i.test(gst?.gstStatus ?? ''));
@@ -469,24 +470,40 @@ export default function VendorDetailsModal({
           {/* BANK DETAILS */}
           <div role="tabpanel" id="vdpanel-bank" hidden={!printing && tab !== 'bank'}>
             <h3 className="vdm__printtitle">Bank details</h3>
-            <Card
-              title="Bank account"
-              icon="bank"
-              aside={
-                bank?.active !== undefined ? (
-                  <StatusPill value={bank.active ? 'Active' : 'Inactive'} />
-                ) : undefined
-              }
-            >
+            <Card title="Bank account" icon="bank">
               <Field label="Bank" value={data.bankName} />
               <Field label="Branch" value={data.branch} />
               <Field label="IFSC" value={data.ifsc} mono />
               <Field label="Account number" value={data.bankAccount} mono />
-              <Field
-                label={bank?.holderName ? 'Account holder (verified)' : 'Account holder'}
-                value={bank?.holderName ?? data.legalName}
-              />
             </Card>
+
+            {/* What the bank-account verification returned, like the PAN / GST / MSME cards. */}
+            {bank && (
+              <Card
+                title="Bank account verification"
+                icon="bank"
+                aside={
+                  bank.active !== undefined ? (
+                    <StatusPill value={bank.active ? 'Active' : 'Inactive'} />
+                  ) : undefined
+                }
+              >
+                <Field label="Account holder as per bank" value={bank.holderName} />
+                <Field label="Account status" value={bank.activeStatus} title />
+                <Field label="IFSC" value={bank.ifsc} mono />
+                <Field label="Account number" value={bank.accountNumber} mono />
+                {bankMatch && (
+                  <Field
+                    label="Name match"
+                    value={`${bankMatch.score}% with ${bankMatch.matchedAgainst ?? 'vendor name'} · ${bankMatch.matched ? 'Matched' : 'Not matched'}`}
+                    wide
+                  />
+                )}
+                {bank.active === false && bank.reason && (
+                  <Field label="Reason" value={bank.reason} wide />
+                )}
+              </Card>
+            )}
           </div>
 
           {/* DOCUMENTS */}

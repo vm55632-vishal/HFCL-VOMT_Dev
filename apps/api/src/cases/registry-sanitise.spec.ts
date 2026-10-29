@@ -44,6 +44,26 @@ describe('sanitiseRegistry (data minimisation for reviewers)', () => {
     expect(details.holderName).toBe('ACME LTD');
   });
 
+  it('masks a bank profile captured without the details wrapper', () => {
+    const out = sanitiseRegistry('bank', {
+      accountNumber: '123456789012',
+      ifsc: 'SBIN0001234',
+      active: true,
+      activeStatus: 'Yes',
+      holderName: 'ACME LTD',
+      bankRRN: '99887766',
+      message: 'raw provider response',
+    });
+    expect(out).not.toHaveProperty('accountNumber');
+    expect(out).not.toHaveProperty('bankRRN');
+    expect(out).not.toHaveProperty('message');
+    const details = out.details as Record<string, unknown>;
+    expect(details.accountNumber).toBe('••••9012');
+    expect(details.holderName).toBe('ACME LTD');
+    expect(details.ifsc).toBe('SBIN0001234');
+    expect(details.active).toBe(true);
+  });
+
   it('leaves GST results intact', () => {
     const out = sanitiseRegistry('gst', { details: { gstStatus: 'Active', legalName: 'ACME' } });
     expect(out.details).toEqual({ gstStatus: 'Active', legalName: 'ACME' });

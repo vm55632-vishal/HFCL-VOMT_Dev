@@ -676,7 +676,7 @@ function mapMsmeDetails(r: Record<string, unknown>): MsmeDetails {
 }
 
 /** Best similarity of the holder name against the PAN / legal / trade names (percentage). */
-function matchHolderName(holder: string, names: BankNameCandidates): BankNameMatch {
+export function matchHolderName(holder: string, names: BankNameCandidates): BankNameMatch {
   const candidates: Array<{ label: string; value?: string }> = [
     { label: 'PAN name', value: names.panName },
     { label: 'legal name', value: names.legalName },
