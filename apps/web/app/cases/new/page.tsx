@@ -679,6 +679,8 @@ function NewCaseInner() {
   // address are entered directly.
   const isForeign = categoryIsForeign(f.categoryKey);
   const unlocked = panVerified || isForeign;
+  // PIN code for an Indian address; a foreign vendor without a country yet is asked a zip code.
+  const pinIndia = f.addressCountry.trim() ? isIndia(f.addressCountry) : !isForeign;
   // Address dropdowns: every country, and the states of the chosen one (India keeps its own list).
   const countries = useCountries();
   const stateOptions: readonly string[] = !f.addressCountry.trim()
@@ -1847,19 +1849,19 @@ function NewCaseInner() {
                       />
                     </label>
                     <label>
-                      {isIndia(f.addressCountry) ? 'PIN code' : 'Zip code'}
+                      {pinIndia ? 'PIN code' : 'Zip code'}
                       <input
                         required
                         value={f.addressPostalCode}
                         onChange={(e) =>
                           set(
                             'addressPostalCode',
-                            isIndia(f.addressCountry)
+                            pinIndia
                               ? e.target.value.replace(/\D/g, '').slice(0, 6)
                               : e.target.value.slice(0, 12),
                           )
                         }
-                        {...(isIndia(f.addressCountry)
+                        {...(pinIndia
                           ? {
                               inputMode: 'numeric' as const,
                               pattern: '[1-9][0-9]{5}',
@@ -1876,7 +1878,7 @@ function NewCaseInner() {
               {/* A foreign vendor: the type of constitution and the services, after the address. */}
               {isForeign && (
                 <>
-                  <label className="span2">
+                  <label>
                     Type of constitution
                     <select
                       value={f.constitution}
@@ -1891,7 +1893,7 @@ function NewCaseInner() {
                       ))}
                     </select>
                   </label>
-                  <label className="span2">
+                  <label>
                     Type of services
                     <input
                       required
