@@ -2476,58 +2476,60 @@ function NewCaseInner() {
         <div data-step="3" hidden={step !== 3}>
           {unlocked && (
             <>
-              <section className="card">
-                <h2>Management structure</h2>
-                <p className="section-intro">
-                  {isConstitution(f.constitution) ? (
+              {/* Only when the constitution asks for people (or none is chosen yet). */}
+              {(!f.constitution || mgmtRole) && (
+                <section className="card">
+                  <h2>Management structure</h2>
+                  <p className="section-intro">
+                    {isConstitution(f.constitution) ? (
+                      <>
+                        Type of constitution: <strong>{CONSTITUTION_LABELS[f.constitution]}</strong>
+                        . The details asked depend on it.
+                      </>
+                    ) : (
+                      <>Select the type of constitution on the Vendor &amp; tax page first.</>
+                    )}{' '}
+                    Personal details are encrypted when saved.
+                  </p>
+                  {mgmtRole && (
                     <>
-                      Type of constitution: <strong>{CONSTITUTION_LABELS[f.constitution]}</strong>.
-                      The details asked depend on it.
+                      <h3>{MANAGEMENT[mgmtRole].noun} details</h3>
+                      <ManagementPeople
+                        role={mgmtRole}
+                        rows={f.partners}
+                        onChange={setPartner}
+                        onAdd={addPartner}
+                        onRemove={removePartner}
+                        photo={
+                          photoDocType && (
+                            <label className="span2">
+                              Photograph of the {MANAGEMENT[mgmtRole].noun} (JPG or PNG)
+                              <input
+                                type="file"
+                                accept="image/jpeg,image/png"
+                                disabled={photo.busy}
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) void uploadPhoto(file);
+                                  e.target.value = '';
+                                }}
+                              />
+                              {photo.busy ? (
+                                <span className="muted">Uploading and scanning…</span>
+                              ) : photo.name ? (
+                                <span className="muted">Uploaded: {photo.name}</span>
+                              ) : null}
+                              {photo.error ? (
+                                <span className="field-err">{photo.error}</span>
+                              ) : null}
+                            </label>
+                          )
+                        }
+                      />
                     </>
-                  ) : (
-                    <>Select the type of constitution on the Vendor &amp; tax page first.</>
-                  )}{' '}
-                  Personal details are encrypted when saved.
-                </p>
-                {mgmtRole && (
-                  <>
-                    <h3>{MANAGEMENT[mgmtRole].noun} details</h3>
-                    <ManagementPeople
-                      role={mgmtRole}
-                      rows={f.partners}
-                      onChange={setPartner}
-                      onAdd={addPartner}
-                      onRemove={removePartner}
-                      photo={
-                        photoDocType && (
-                          <label className="span2">
-                            Photograph of the {MANAGEMENT[mgmtRole].noun} (JPG or PNG)
-                            <input
-                              type="file"
-                              accept="image/jpeg,image/png"
-                              disabled={photo.busy}
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (file) void uploadPhoto(file);
-                                e.target.value = '';
-                              }}
-                            />
-                            {photo.busy ? (
-                              <span className="muted">Uploading and scanning…</span>
-                            ) : photo.name ? (
-                              <span className="muted">Uploaded: {photo.name}</span>
-                            ) : null}
-                            {photo.error ? <span className="field-err">{photo.error}</span> : null}
-                          </label>
-                        )
-                      }
-                    />
-                  </>
-                )}
-                {f.constitution && !mgmtRole && (
-                  <p className="muted">No management details are needed for this constitution.</p>
-                )}
-              </section>
+                  )}
+                </section>
+              )}
 
               <section className="card">
                 <h2>References</h2>
