@@ -1,4 +1,4 @@
-import { sanitiseRegistry } from './cases.service';
+import { sanitiseRegistry, tradeNameFor } from './cases.service';
 
 describe('sanitiseRegistry (data minimisation for reviewers)', () => {
   it('never exposes the full PAN number', () => {
@@ -67,5 +67,22 @@ describe('sanitiseRegistry (data minimisation for reviewers)', () => {
   it('leaves GST results intact', () => {
     const out = sanitiseRegistry('gst', { details: { gstStatus: 'Active', legalName: 'ACME' } });
     expect(out.details).toEqual({ gstStatus: 'Active', legalName: 'ACME' });
+  });
+});
+
+describe('tradeNameFor (trade name stored on submit)', () => {
+  it('uses the legal name when there is no GST', () => {
+    expect(tradeNameFor({ legalName: 'ACME LTD' })).toBe('ACME LTD');
+  });
+  it('uses the legal name for a foreign vendor', () => {
+    expect(tradeNameFor({ legalName: 'Globex GmbH', categoryKey: 'vendor_foreign_creditor' })).toBe(
+      'Globex GmbH',
+    );
+  });
+  it('keeps a trade name that was given', () => {
+    expect(tradeNameFor({ legalName: 'ACME LTD', tradeName: 'Acme Motors' })).toBe('Acme Motors');
+  });
+  it('leaves it empty for a GST vendor without one', () => {
+    expect(tradeNameFor({ legalName: 'ACME LTD', gstin: '27AAAPA1234A1Z5' })).toBeNull();
   });
 });

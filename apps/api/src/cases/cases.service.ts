@@ -106,6 +106,22 @@ interface CapturedResponse {
   identifierBlindIndex?: string | null;
 }
 
+/**
+ * The trade name stored for a submitted case. A vendor without GST (or a foreign vendor) has no
+ * registered trade name, so its legal name is used; otherwise the name given is kept.
+ */
+export function tradeNameFor(input: {
+  tradeName?: string;
+  legalName?: string;
+  gstin?: string;
+  categoryKey?: string;
+}): string | null {
+  const given = input.tradeName?.trim();
+  if (given) return given;
+  const noGst = !input.gstin?.trim() || categoryIsForeign(input.categoryKey);
+  return noGst ? input.legalName?.trim() || null : null;
+}
+
 /** Strip identifiers a reviewer doesn't need from a captured registry response. */
 export function sanitiseRegistry(
   kind: string,
@@ -459,7 +475,7 @@ export class CasesService {
   private async buildGeneralData(input: CaseCreateInput): Promise<Record<string, unknown>> {
     return {
       legalName: input.legalName,
-      tradeName: input.tradeName ?? null,
+      tradeName: tradeNameFor(input),
       businessAddress: input.businessAddress ?? null,
       addressCountry: input.addressCountry?.trim() || null,
       addressState: input.addressState?.trim() || null,
@@ -2018,7 +2034,7 @@ export class CasesService {
     // The vendor master detail (case_general) is updated; the case row keeps only tracking state.
     const general: Record<string, unknown> = {
       legalName: input.legalName,
-      tradeName: input.tradeName ?? null,
+      tradeName: tradeNameFor(input),
       businessAddress: input.businessAddress ?? null,
       addressCountry: input.addressCountry?.trim() || null,
       addressState: input.addressState?.trim() || null,
@@ -2269,7 +2285,7 @@ export class CasesService {
     return rows.map(({ general, ...r }) => ({
       ...r,
       legalName: general?.legalName ?? '',
-      tradeName: general?.tradeName ?? '',
+      tradeName: general?.tradeName || general?.legalName || '',
       subCategoryName: r.subCategoryKey ? (names.get(r.subCategoryKey) ?? null) : null,
     }));
   }
