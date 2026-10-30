@@ -568,6 +568,15 @@ function NewCaseInner() {
   const selectedCat = cats.find((c) => c.key === f.categoryKey);
   const subs = selectedCat?.subCategories ?? [];
 
+  // A category with a single sub-category (e.g. Vendor Foreign) has nothing to choose: select it.
+  const onlySub = subs.length === 1 ? subs[0].key : '';
+  useEffect(() => {
+    if (onlySub)
+      setF((prev) =>
+        prev.subCategoryKey === onlySub ? prev : { ...prev, subCategoryKey: onlySub },
+      );
+  }, [onlySub]);
+
   // Masked values echoed back from the server in edit mode (contain bullets) are left as-is and
   // must not be treated as invalid input.
   const masked = (v: string) => v.includes('•');
