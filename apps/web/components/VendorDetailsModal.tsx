@@ -261,6 +261,13 @@ export default function VendorDetailsModal({
               <Field label="Contact person" value={data.contactName} />
               <Field label="Email" value={data.contactEmail} />
               <Field label="Phone" value={data.contactPhone} />
+              {data.signAgreement && (
+                <Field
+                  label="Proceed with signing the vendor agreement"
+                  value={data.signAgreement === 'yes' ? 'Yes' : 'No'}
+                  wide
+                />
+              )}
               <Group>Authorised signatory</Group>
               <Field label="Name (as per Aadhaar)" value={data.signatoryName} />
               <Field label="PAN" value={data.signatoryPan} mono />

@@ -623,6 +623,8 @@ model CaseGeneral {
   swiftCode       String? @map("swift_code")
   /// Account holder name as entered for a foreign vendor (no bank verification is available).
   bankHolderName  String? @map("bank_holder_name")
+  /// Foreign vendor: proceed with signing the vendor agreement? ("yes" / "no"; null when not asked)
+  signAgreement   String? @map("sign_agreement")
   bankName        String? @map("bank_name")
   branch          String? @map("branch")
   bankAccountEnc  String? @map("bank_account_enc")

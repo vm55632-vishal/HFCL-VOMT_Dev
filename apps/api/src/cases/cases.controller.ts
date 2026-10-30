@@ -151,6 +151,7 @@ const draftSchema = z
     ifsc: optStr(15),
     swiftCode: optStr(11),
     bankHolderName: optStr(200),
+    signAgreement: optStr(3),
     bankAccount: optStr(30),
     bankName: optStr(200),
     branch: optStr(200),
@@ -247,6 +248,7 @@ export const createSchema = z
     ifsc: z.string().optional(),
     swiftCode: z.string().trim().optional(),
     bankHolderName: z.string().trim().max(200).optional(),
+    signAgreement: z.enum(['yes', 'no']).optional(),
     bankAccount: z.string().optional(),
     bankName: z.string().optional(),
     branch: z.string().optional(),
@@ -315,6 +317,13 @@ export const createSchema = z
       for (const [k, message] of need) {
         if (!v[k]?.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [k], message });
       }
+    }
+    if (categoryIsForeign(v.categoryKey) && !v.signAgreement) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['signAgreement'],
+        message: 'Answer whether to proceed with signing the vendor agreement.',
+      });
     }
     if (categoryIsForeign(v.categoryKey) && !v.natureOfService?.trim()) {
       ctx.addIssue({

@@ -33,6 +33,7 @@ const FIELD_LABELS: Record<string, string> = {
   natureOfService: 'type of services',
   swiftCode: 'SWIFT code',
   bankHolderName: 'account holder name',
+  signAgreement: 'signing the vendor agreement',
   // RC limits
   financerName: 'name of the financer',
   rcLimit: 'RC limit',
@@ -61,6 +62,7 @@ const STEP_BY_ROOT: Record<string, number> = {
   ifsc: 0,
   swiftCode: 0,
   bankHolderName: 0,
+  signAgreement: 2,
   bankAccount: 0,
   bankName: 0,
   branch: 0,

@@ -263,6 +263,8 @@ export interface CaseCreateInput {
   ifsc?: string;
   swiftCode?: string;
   bankHolderName?: string;
+  /** Foreign vendor: proceed with signing the vendor agreement. */
+  signAgreement?: 'yes' | 'no' | string;
   bankAccount?: string;
   bankName?: string;
   branch?: string;
@@ -480,6 +482,8 @@ export class CasesService {
       ifsc: input.ifsc ?? null,
       swiftCode: input.swiftCode?.trim().toUpperCase() || null,
       bankHolderName: input.bankHolderName?.trim() || null,
+      signAgreement:
+        input.signAgreement === 'yes' || input.signAgreement === 'no' ? input.signAgreement : null,
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
       bankAccountEnc: input.bankAccount
@@ -1714,6 +1718,8 @@ export class CasesService {
       ifsc: t(input.ifsc),
       swiftCode: t(input.swiftCode)?.toUpperCase() ?? null,
       bankHolderName: t(input.bankHolderName),
+      signAgreement:
+        input.signAgreement === 'yes' || input.signAgreement === 'no' ? input.signAgreement : null,
       bankName: t(input.bankName),
       branch: t(input.branch),
       businessUnit: t(input.businessUnit),
@@ -2024,6 +2030,8 @@ export class CasesService {
       ifsc: input.ifsc ?? null,
       swiftCode: input.swiftCode?.trim().toUpperCase() || null,
       bankHolderName: input.bankHolderName?.trim() || null,
+      signAgreement:
+        input.signAgreement === 'yes' || input.signAgreement === 'no' ? input.signAgreement : null,
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
       businessUnit: input.businessUnit ?? null,

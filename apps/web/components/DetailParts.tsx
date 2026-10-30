@@ -29,6 +29,7 @@ export interface VendorDetailsData {
   bankName?: string | null;
   swiftCode?: string | null;
   bankHolderName?: string | null;
+  signAgreement?: string | null;
   branch?: string | null;
   bankAccount?: string | null;
   // team structure snapshot (from the master table at submission)

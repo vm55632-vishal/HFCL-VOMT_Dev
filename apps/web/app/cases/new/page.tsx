@@ -264,6 +264,8 @@ const initial = {
   ifsc: '',
   swiftCode: '',
   bankHolderName: '',
+  // Foreign vendor: proceed with signing the vendor agreement ('' = unanswered, 'yes' | 'no').
+  signAgreement: '',
   bankAccount: '',
   bankName: '',
   branch: '',
@@ -454,6 +456,7 @@ function NewCaseInner() {
           ifsc: str(c.ifsc),
           swiftCode: str(c.swiftCode),
           bankHolderName: str(c.bankHolderName),
+          signAgreement: str(c.signAgreement),
           bankAccount: str(c.bankAccount),
           bankName: str(c.bankName),
           branch: str(c.branch),
@@ -1260,6 +1263,9 @@ function NewCaseInner() {
       }
     }
     if (n === 2) {
+      if (isForeign && !f.signAgreement) {
+        return 'Answer whether to proceed with signing the vendor agreement.';
+      }
       if (sigPanErr || sigMobileErr || sigEmailErr) {
         return 'Fix the highlighted signatory fields before continuing.';
       }
@@ -1400,6 +1406,7 @@ function NewCaseInner() {
         'ifsc',
         'swiftCode',
         'bankHolderName',
+        'signAgreement',
         'bankAccount',
         'bankName',
         'branch',
@@ -2314,6 +2321,40 @@ function NewCaseInner() {
                   </div>
                 )}
               </section>
+
+              {isForeign && (
+                <section className="card">
+                  <h2>Vendor agreement</h2>
+                  <div className="qlist">
+                    <div className="qrow">
+                      <span className="qrow__label">
+                        Do you want to proceed with signing the vendor agreement?
+                      </span>
+                      <div className="qrow__opts">
+                        <label className="radio">
+                          <input
+                            type="radio"
+                            name="signAgreement"
+                            required
+                            checked={f.signAgreement === 'yes'}
+                            onChange={() => set('signAgreement', 'yes')}
+                          />
+                          Yes
+                        </label>
+                        <label className="radio">
+                          <input
+                            type="radio"
+                            name="signAgreement"
+                            checked={f.signAgreement === 'no'}
+                            onChange={() => set('signAgreement', 'no')}
+                          />
+                          No
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              )}
 
               <section className="card">
                 <h2>Authorized signatory</h2>
