@@ -25,6 +25,12 @@ const FIELD_LABELS: Record<string, string> = {
   registeredAddress: 'registered address',
   contactNumber: 'contact number',
   email: 'email ID',
+  // vendor address and services
+  addressCountry: 'country',
+  addressState: 'state',
+  addressCity: 'city',
+  addressPostalCode: 'PIN / zip code',
+  natureOfService: 'type of services',
   // RC limits
   financerName: 'name of the financer',
   rcLimit: 'RC limit',
@@ -43,6 +49,11 @@ const STEP_BY_ROOT: Record<string, number> = {
   legalName: 0,
   tradeName: 0,
   businessAddress: 0,
+  addressCountry: 0,
+  addressState: 0,
+  addressCity: 0,
+  addressPostalCode: 0,
+  natureOfService: 0,
   pan: 0,
   gstin: 0,
   ifsc: 0,
@@ -51,7 +62,7 @@ const STEP_BY_ROOT: Record<string, number> = {
   branch: 0,
   teamOverrides: 1,
   proposerId: 1,
-  constitution: 3,
+  constitution: 0,
   partners: 3,
 };
 

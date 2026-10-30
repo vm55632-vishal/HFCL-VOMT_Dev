@@ -571,6 +571,7 @@ function NewCaseInner() {
       if (categoryIsForeign(key)) {
         next.pan = '';
         next.gstin = '';
+        if (!categoryIsForeign(prev.categoryKey)) next.constitution = '';
         if (/^india$/i.test(prev.addressCountry.trim())) next.addressCountry = '';
       } else if (categoryIsForeign(prev.categoryKey)) {
         if (!prev.addressCountry.trim()) next.addressCountry = 'India';
@@ -1079,12 +1080,6 @@ function NewCaseInner() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gstConstitution, panVerified, f.pan, f.constitution, panSuggestion?.value]);
-  // A foreign vendor is not asked the type of constitution: it is recorded as "Others", which
-  // asks for no proprietor, partners or directors.
-  useEffect(() => {
-    if (isForeign && f.constitution !== 'other') setConstitution('other');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isForeign, f.constitution]);
   function setConstitution(value: string) {
     setF((prev) => {
       const role = managementRole(value);
@@ -1852,7 +1847,7 @@ function NewCaseInner() {
                       />
                     </label>
                     <label>
-                      {isIndia(f.addressCountry) ? 'PIN code' : 'Postal code'}
+                      {isIndia(f.addressCountry) ? 'PIN code' : 'Zip code'}
                       <input
                         required
                         value={f.addressPostalCode}
@@ -1876,6 +1871,37 @@ function NewCaseInner() {
                     </label>
                   </div>
                 </fieldset>
+              )}
+
+              {/* A foreign vendor: the type of constitution and the services, after the address. */}
+              {isForeign && (
+                <>
+                  <label className="span2">
+                    Type of constitution
+                    <select
+                      value={f.constitution}
+                      required
+                      onChange={(e) => setConstitution(e.target.value)}
+                    >
+                      <option value="">Select</option>
+                      {CONSTITUTIONS.map((c) => (
+                        <option key={c} value={c}>
+                          {CONSTITUTION_LABELS[c]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="span2">
+                    Type of services
+                    <input
+                      required
+                      maxLength={500}
+                      value={f.natureOfService}
+                      onChange={(e) => set('natureOfService', e.target.value)}
+                      placeholder="e.g. Software licences, consulting, logistics"
+                    />
+                  </label>
+                </>
               )}
 
               {panChk.result?.verified && panChk.result.fields && (

@@ -245,8 +245,18 @@ export default function VendorDetailsModal({
               <Field label="Business address" value={data.businessAddress} wide />
               <Field label="City" value={data.addressCity} />
               <Field label="State" value={data.addressState} />
-              <Field label="Postal code" value={data.addressPostalCode} />
+              <Field
+                label={
+                  !data.addressCountry || /^india$/i.test(data.addressCountry.trim())
+                    ? 'PIN code'
+                    : 'Zip code'
+                }
+                value={data.addressPostalCode}
+              />
               <Field label="Country" value={data.addressCountry} />
+              {data.natureOfService && (
+                <Field label="Type of services" value={data.natureOfService} wide />
+              )}
               <Group>Business SPOC</Group>
               <Field label="Contact person" value={data.contactName} />
               <Field label="Email" value={data.contactEmail} />

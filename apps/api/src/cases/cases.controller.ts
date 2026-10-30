@@ -27,6 +27,7 @@ import {
   MANAGEMENT,
   PERSON_FIELD_LABELS,
   managementRole,
+  categoryIsForeign,
 } from '@vop/shared';
 import { CurrentUser, type AuthUser } from '../auth/auth-user';
 import { RequirePermissions } from '../authz/permissions.decorator';
@@ -292,6 +293,13 @@ export const createSchema = z
         message: 'IFSC must be four letters, a zero, then six characters (e.g. HDFC0001234).',
       });
     }
+    if (categoryIsForeign(v.categoryKey) && !v.natureOfService?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['natureOfService'],
+        message: 'Enter the type of services.',
+      });
+    }
     // No GST registration: the address is not available from the GST registry, so it must be given.
     if (!v.gstin) {
       const need = [
@@ -299,7 +307,7 @@ export const createSchema = z
         ['addressCountry', 'Enter the country.'],
         ['addressState', 'Enter the state.'],
         ['addressCity', 'Enter the city.'],
-        ['addressPostalCode', 'Enter the postal code.'],
+        ['addressPostalCode', 'Enter the PIN / zip code.'],
       ] as const;
       for (const [k, message] of need) {
         if (!v[k]?.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [k], message });
@@ -314,7 +322,7 @@ export const createSchema = z
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['addressPostalCode'],
-          message: india ? 'PIN code must be 6 digits.' : 'Enter a valid postal code.',
+          message: india ? 'PIN code must be 6 digits.' : 'Enter a valid zip code.',
         });
       }
     }
