@@ -571,8 +571,9 @@ function NewCaseInner() {
         next.pan = '';
         next.gstin = '';
         if (/^india$/i.test(prev.addressCountry.trim())) next.addressCountry = '';
-      } else if (categoryIsForeign(prev.categoryKey) && !prev.addressCountry.trim()) {
-        next.addressCountry = 'India';
+      } else if (categoryIsForeign(prev.categoryKey)) {
+        if (!prev.addressCountry.trim()) next.addressCountry = 'India';
+        next.constitution = '';
       }
       return next;
     });
@@ -1051,7 +1052,7 @@ function NewCaseInner() {
   const hasGst = !!f.gstin.trim() && !noGst;
   const gstFetchFailed = !!gstChk.result && !gstChk.result.verified;
   const constitutionEditable =
-    isForeign || (panVerified && !gstConstitution && (!hasGst || gstFetchFailed));
+    !isForeign && panVerified && !gstConstitution && (!hasGst || gstFetchFailed);
   const panSuggestion = constitutionFromPan(f.pan);
   // The PAN the last pre-selection was made for, and the value it picked.
   const lastAuto = useRef<{ pan?: string; value?: string }>({});
@@ -1070,6 +1071,12 @@ function NewCaseInner() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gstConstitution, panVerified, f.pan, f.constitution, panSuggestion?.value]);
+  // A foreign vendor is not asked the type of constitution: it is recorded as "Others", which
+  // asks for no proprietor, partners or directors.
+  useEffect(() => {
+    if (isForeign && f.constitution !== 'other') setConstitution('other');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isForeign, f.constitution]);
   function setConstitution(value: string) {
     setF((prev) => {
       const role = managementRole(value);
