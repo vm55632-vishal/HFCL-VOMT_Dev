@@ -580,6 +580,7 @@ function NewCaseInner() {
         next.pan = '';
         next.gstin = '';
         next.ifsc = '';
+        next.signatoryPan = '';
         if (!categoryIsForeign(prev.categoryKey)) next.constitution = '';
         if (/^india$/i.test(prev.addressCountry.trim())) next.addressCountry = '';
       } else if (categoryIsForeign(prev.categoryKey)) {
@@ -2363,24 +2364,26 @@ function NewCaseInner() {
                 </p>
                 <div className="grid2">
                   <label>
-                    Name (as per Aadhaar)
+                    {isForeign ? 'Name' : 'Name (as per Aadhaar)'}
                     <input
                       value={f.signatoryName}
                       onChange={(e) => set('signatoryName', e.target.value)}
-                      placeholder="Full name as on Aadhaar"
+                      placeholder={isForeign ? 'Full name' : 'Full name as on Aadhaar'}
                     />
                   </label>
-                  <label>
-                    PAN No.
-                    <input
-                      value={f.signatoryPan}
-                      onChange={(e) => set('signatoryPan', e.target.value.toUpperCase())}
-                      placeholder="ABCDE1234F"
-                      maxLength={10}
-                      className={sigPanErr ? 'is-invalid' : ''}
-                    />
-                    {sigPanErr ? <span className="field-err">{sigPanErr}</span> : null}
-                  </label>
+                  {!isForeign && (
+                    <label>
+                      PAN No.
+                      <input
+                        value={f.signatoryPan}
+                        onChange={(e) => set('signatoryPan', e.target.value.toUpperCase())}
+                        placeholder="ABCDE1234F"
+                        maxLength={10}
+                        className={sigPanErr ? 'is-invalid' : ''}
+                      />
+                      {sigPanErr ? <span className="field-err">{sigPanErr}</span> : null}
+                    </label>
+                  )}
                   <label>
                     Mobile No.
                     <input
