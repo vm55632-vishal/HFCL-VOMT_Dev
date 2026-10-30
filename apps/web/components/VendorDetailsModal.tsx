@@ -483,7 +483,12 @@ export default function VendorDetailsModal({
             <Card title="Bank account" icon="bank">
               <Field label="Bank" value={data.bankName} />
               <Field label="Branch" value={data.branch} />
-              <Field label="IFSC" value={data.ifsc} mono />
+              {data.bankHolderName && <Field label="Account holder" value={data.bankHolderName} />}
+              {data.swiftCode ? (
+                <Field label="SWIFT code" value={data.swiftCode} mono />
+              ) : (
+                <Field label="IFSC" value={data.ifsc} mono />
+              )}
               <Field label="Account number" value={data.bankAccount} mono />
             </Card>
 

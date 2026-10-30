@@ -27,6 +27,8 @@ export interface VendorDetailsData {
   gstin?: string | null;
   ifsc?: string | null;
   bankName?: string | null;
+  swiftCode?: string | null;
+  bankHolderName?: string | null;
   branch?: string | null;
   bankAccount?: string | null;
   // team structure snapshot (from the master table at submission)

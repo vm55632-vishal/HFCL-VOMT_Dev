@@ -31,6 +31,8 @@ const FIELD_LABELS: Record<string, string> = {
   addressCity: 'city',
   addressPostalCode: 'PIN / zip code',
   natureOfService: 'type of services',
+  swiftCode: 'SWIFT code',
+  bankHolderName: 'account holder name',
   // RC limits
   financerName: 'name of the financer',
   rcLimit: 'RC limit',
@@ -57,6 +59,8 @@ const STEP_BY_ROOT: Record<string, number> = {
   pan: 0,
   gstin: 0,
   ifsc: 0,
+  swiftCode: 0,
+  bankHolderName: 0,
   bankAccount: 0,
   bankName: 0,
   branch: 0,

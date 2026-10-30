@@ -1,6 +1,7 @@
 import { validatePan } from './pan';
 import { validateGstin, gstinCheckDigit } from './gstin';
 import { validateIfsc } from './ifsc';
+import { validateSwift } from './swift';
 import { EntityType } from '../types';
 
 // A GSTIN built from a known PAN with a correct check digit, for deterministic tests.
@@ -63,5 +64,17 @@ describe('validateIfsc', () => {
 
   it('rejects an IFSC without the mandatory 0 in position 5', () => {
     expect(validateIfsc('HDFC1001234').valid).toBe(false);
+  });
+});
+
+describe('validateSwift', () => {
+  it('accepts 8 and 11 character codes, in any case', () => {
+    expect(validateSwift('DEUTDEFF').valid).toBe(true);
+    expect(validateSwift('deutdeff500').swift).toBe('DEUTDEFF500');
+  });
+  it('rejects other lengths and characters', () => {
+    expect(validateSwift('DEUTDEF').valid).toBe(false);
+    expect(validateSwift('DEUTDEFF50').valid).toBe(false);
+    expect(validateSwift('1EUTDEFF').valid).toBe(false);
   });
 });

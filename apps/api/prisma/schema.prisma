@@ -619,6 +619,10 @@ model CaseGeneral {
   gstin           String? @map("gstin")
   gstinBlindIndex String? @map("gstin_blind_index")
   ifsc            String? @map("ifsc")
+  /// SWIFT / BIC of a foreign vendor's bank (instead of an IFSC).
+  swiftCode       String? @map("swift_code")
+  /// Account holder name as entered for a foreign vendor (no bank verification is available).
+  bankHolderName  String? @map("bank_holder_name")
   bankName        String? @map("bank_name")
   branch          String? @map("branch")
   bankAccountEnc  String? @map("bank_account_enc")

@@ -261,6 +261,8 @@ export interface CaseCreateInput {
   pan?: string;
   gstin?: string;
   ifsc?: string;
+  swiftCode?: string;
+  bankHolderName?: string;
   bankAccount?: string;
   bankName?: string;
   branch?: string;
@@ -476,6 +478,8 @@ export class CasesService {
       gstin: input.gstin ?? null,
       gstinBlindIndex: input.gstin ? this.blind.index(input.gstin) : null,
       ifsc: input.ifsc ?? null,
+      swiftCode: input.swiftCode?.trim().toUpperCase() || null,
+      bankHolderName: input.bankHolderName?.trim() || null,
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
       bankAccountEnc: input.bankAccount
@@ -1708,6 +1712,8 @@ export class CasesService {
       gstin: t(input.gstin),
       gstinBlindIndex: t(input.gstin) ? this.blind.index(input.gstin!.trim()) : null,
       ifsc: t(input.ifsc),
+      swiftCode: t(input.swiftCode)?.toUpperCase() ?? null,
+      bankHolderName: t(input.bankHolderName),
       bankName: t(input.bankName),
       branch: t(input.branch),
       businessUnit: t(input.businessUnit),
@@ -2016,6 +2022,8 @@ export class CasesService {
       gstin: input.gstin ?? null,
       gstinBlindIndex: input.gstin ? this.blind.index(input.gstin) : null,
       ifsc: input.ifsc ?? null,
+      swiftCode: input.swiftCode?.trim().toUpperCase() || null,
+      bankHolderName: input.bankHolderName?.trim() || null,
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
       businessUnit: input.businessUnit ?? null,

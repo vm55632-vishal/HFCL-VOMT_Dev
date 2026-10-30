@@ -9,6 +9,7 @@ import {
   validatePan,
   validateGstin,
   validateIfsc,
+  validateSwift,
   rcLimitsFromVehicles,
   categoryHasRcLimits,
   categoryIsForeign,
@@ -261,6 +262,8 @@ const initial = {
   pan: '',
   gstin: '',
   ifsc: '',
+  swiftCode: '',
+  bankHolderName: '',
   bankAccount: '',
   bankName: '',
   branch: '',
@@ -449,6 +452,8 @@ function NewCaseInner() {
           pan: str(c.pan),
           gstin: str(c.gstin),
           ifsc: str(c.ifsc),
+          swiftCode: str(c.swiftCode),
+          bankHolderName: str(c.bankHolderName),
           bankAccount: str(c.bankAccount),
           bankName: str(c.bankName),
           branch: str(c.branch),
@@ -571,6 +576,7 @@ function NewCaseInner() {
       if (categoryIsForeign(key)) {
         next.pan = '';
         next.gstin = '';
+        next.ifsc = '';
         if (!categoryIsForeign(prev.categoryKey)) next.constitution = '';
         if (/^india$/i.test(prev.addressCountry.trim())) next.addressCountry = '';
       } else if (categoryIsForeign(prev.categoryKey)) {
@@ -606,6 +612,8 @@ function NewCaseInner() {
       : null;
   const gstErr = gstRes && !gstRes.valid ? gstRes.errors[0] : null;
   const ifscErr = f.ifsc && !validateIfsc(f.ifsc).valid ? validateIfsc(f.ifsc).errors[0] : null;
+  const swiftErr =
+    f.swiftCode && !validateSwift(f.swiftCode).valid ? validateSwift(f.swiftCode).errors[0] : null;
   // --- authorized signatory validation ---
   const sigPanErr =
     f.signatoryPan && !masked(f.signatoryPan) && !validatePan(f.signatoryPan).valid
@@ -1239,8 +1247,8 @@ function NewCaseInner() {
   function stepProblem(n: number): string | null {
     if (n === 0) {
       if (!unlocked) return "Enter and verify the vendor's PAN before continuing.";
-      if (panErr || gstErr || ifscErr) {
-        return 'Fix the highlighted PAN / GST / IFSC fields before continuing.';
+      if (panErr || gstErr || ifscErr || swiftErr) {
+        return 'Fix the highlighted PAN / GST / IFSC / SWIFT fields before continuing.';
       }
       if (gstList.length > 0 && !f.gstin.trim()) {
         return "Select the vendor's GSTIN, or choose Other to enter one.";
@@ -1390,6 +1398,8 @@ function NewCaseInner() {
         'pan',
         'gstin',
         'ifsc',
+        'swiftCode',
+        'bankHolderName',
         'bankAccount',
         'bankName',
         'branch',
@@ -2042,36 +2052,68 @@ function NewCaseInner() {
               <section className="card">
                 <h2>Bank details</h2>
                 <div className="grid2">
+                  {isForeign && (
+                    <label className="span2">
+                      Account holder name
+                      <input
+                        required
+                        maxLength={200}
+                        value={f.bankHolderName}
+                        onChange={(e) => set('bankHolderName', e.target.value)}
+                        placeholder="As registered with the bank"
+                      />
+                    </label>
+                  )}
                   <label>
                     Bank account no.
                     <input
+                      required={isForeign}
+                      maxLength={isForeign ? 34 : undefined}
                       value={f.bankAccount}
                       onChange={(e) => set('bankAccount', e.target.value)}
+                      placeholder={isForeign ? 'Account number or IBAN' : undefined}
                     />
                   </label>
-                  <label>
-                    IFSC code
-                    <input
-                      value={f.ifsc}
-                      onChange={(e) => set('ifsc', e.target.value.toUpperCase())}
-                      placeholder="HDFC0001234"
-                      maxLength={11}
-                      className={ifscErr ? 'is-invalid' : ''}
-                    />
-                    {ifscErr ? (
-                      <span className="field-err">{ifscErr}</span>
-                    ) : ifscBusy ? (
-                      <span className="field-hint">Looking up bank…</span>
-                    ) : ifscNote ? (
-                      <span className="field-hint">{ifscNote}</span>
-                    ) : null}
-                  </label>
+                  {isForeign ? (
+                    <label>
+                      SWIFT code
+                      <input
+                        required
+                        value={f.swiftCode}
+                        onChange={(e) =>
+                          set('swiftCode', e.target.value.toUpperCase().replace(/\s+/g, ''))
+                        }
+                        placeholder="DEUTDEFF500"
+                        maxLength={11}
+                        className={swiftErr ? 'is-invalid' : ''}
+                      />
+                      {swiftErr && <span className="field-err">{swiftErr}</span>}
+                    </label>
+                  ) : (
+                    <label>
+                      IFSC code
+                      <input
+                        value={f.ifsc}
+                        onChange={(e) => set('ifsc', e.target.value.toUpperCase())}
+                        placeholder="HDFC0001234"
+                        maxLength={11}
+                        className={ifscErr ? 'is-invalid' : ''}
+                      />
+                      {ifscErr ? (
+                        <span className="field-err">{ifscErr}</span>
+                      ) : ifscBusy ? (
+                        <span className="field-hint">Looking up bank…</span>
+                      ) : ifscNote ? (
+                        <span className="field-hint">{ifscNote}</span>
+                      ) : null}
+                    </label>
+                  )}
                   <label>
                     Bank name
                     <input
                       value={f.bankName}
                       onChange={(e) => set('bankName', e.target.value)}
-                      placeholder="Auto-filled from IFSC"
+                      placeholder={isForeign ? undefined : 'Auto-filled from IFSC'}
                     />
                   </label>
                   <label>
@@ -2079,92 +2121,101 @@ function NewCaseInner() {
                     <input
                       value={f.branch}
                       onChange={(e) => set('branch', e.target.value)}
-                      placeholder="Auto-filled from IFSC"
+                      placeholder={isForeign ? undefined : 'Auto-filled from IFSC'}
                     />
                   </label>
 
-                  <div className="span2 row-actions">
-                    <button
-                      type="button"
-                      className="btn btn--sm"
-                      onClick={verifyBank}
-                      disabled={
-                        bankChk.loading ||
-                        !/^\d{5,20}$/.test(f.bankAccount.replace(/\s+/g, '')) ||
-                        !validateIfsc(f.ifsc.trim().toUpperCase()).valid
-                      }
-                    >
-                      {bankChk.loading ? 'Verifying account…' : 'Verify account'}
-                    </button>
-                  </div>
-
-                  {bankChk.result && !bankChk.result.verified && bankChk.result.message ? (
-                    <div className="span2 namematch namematch--warn">{bankChk.result.message}</div>
-                  ) : null}
-
-                  {bankChk.result?.verified && bankChk.result.details && (
-                    <div className="span2 panbox">
-                      <div className="panbox__head">
-                        <span
-                          className={`pill ${bankChk.result.details.active ? 'pill--ok' : 'pill--warn'}`}
+                  {/* Penny-less verification works only for Indian accounts (IFSC). */}
+                  {!isForeign && (
+                    <>
+                      <div className="span2 row-actions">
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          onClick={verifyBank}
+                          disabled={
+                            bankChk.loading ||
+                            !/^\d{5,20}$/.test(f.bankAccount.replace(/\s+/g, '')) ||
+                            !validateIfsc(f.ifsc.trim().toUpperCase()).valid
+                          }
                         >
-                          Account {bankChk.result.details.active ? 'active' : 'inactive'}
-                        </span>
-                        <span className="muted">
-                          {bankChk.result.details.ifsc} · penny-less verification
-                        </span>
+                          {bankChk.loading ? 'Verifying account…' : 'Verify account'}
+                        </button>
                       </div>
-                      <dl className="panbox__grid">
-                        <Detail
-                          label="Account holder name"
-                          value={bankChk.result.details.holderName}
-                        />
-                        <Detail
-                          label="Account number"
-                          value={
-                            bankChk.result.details.accountNumber?.includes('\u2022')
-                              ? f.bankAccount
-                              : bankChk.result.details.accountNumber
-                          }
-                        />
-                        <Detail label="IFSC" value={bankChk.result.details.ifsc} />
-                        <Detail
-                          label="Active status"
-                          value={
-                            bankChk.result.details.active === true
-                              ? 'Active'
-                              : bankChk.result.details.active === false
-                                ? 'Inactive'
-                                : (bankChk.result.details.activeStatus ?? 'Unknown')
-                          }
-                        />
-                      </dl>
-                      {bankChk.result.nameMatch && (
-                        <div
-                          className={`namematch ${bankChk.result.nameMatch.matched ? 'namematch--ok' : 'namematch--warn'}`}
-                        >
-                          {bankChk.result.nameMatch.matched ? (
-                            <>
-                              Holder name matches the {bankChk.result.nameMatch.matchedAgainst} (
-                              {bankChk.result.nameMatch.score}%).
-                            </>
-                          ) : (
-                            <>
-                              Holder name does <strong>not</strong> match (best{' '}
-                              {bankChk.result.nameMatch.score}% vs{' '}
-                              {bankChk.result.nameMatch.matchedAgainst ?? 'PAN/legal/trade name'}).
-                              At least 80% is required — confirm the account belongs to the vendor.
-                            </>
+
+                      {bankChk.result && !bankChk.result.verified && bankChk.result.message ? (
+                        <div className="span2 namematch namematch--warn">
+                          {bankChk.result.message}
+                        </div>
+                      ) : null}
+
+                      {bankChk.result?.verified && bankChk.result.details && (
+                        <div className="span2 panbox">
+                          <div className="panbox__head">
+                            <span
+                              className={`pill ${bankChk.result.details.active ? 'pill--ok' : 'pill--warn'}`}
+                            >
+                              Account {bankChk.result.details.active ? 'active' : 'inactive'}
+                            </span>
+                            <span className="muted">
+                              {bankChk.result.details.ifsc} · penny-less verification
+                            </span>
+                          </div>
+                          <dl className="panbox__grid">
+                            <Detail
+                              label="Account holder name"
+                              value={bankChk.result.details.holderName}
+                            />
+                            <Detail
+                              label="Account number"
+                              value={
+                                bankChk.result.details.accountNumber?.includes('\u2022')
+                                  ? f.bankAccount
+                                  : bankChk.result.details.accountNumber
+                              }
+                            />
+                            <Detail label="IFSC" value={bankChk.result.details.ifsc} />
+                            <Detail
+                              label="Active status"
+                              value={
+                                bankChk.result.details.active === true
+                                  ? 'Active'
+                                  : bankChk.result.details.active === false
+                                    ? 'Inactive'
+                                    : (bankChk.result.details.activeStatus ?? 'Unknown')
+                              }
+                            />
+                          </dl>
+                          {bankChk.result.nameMatch && (
+                            <div
+                              className={`namematch ${bankChk.result.nameMatch.matched ? 'namematch--ok' : 'namematch--warn'}`}
+                            >
+                              {bankChk.result.nameMatch.matched ? (
+                                <>
+                                  Holder name matches the {bankChk.result.nameMatch.matchedAgainst}{' '}
+                                  ({bankChk.result.nameMatch.score}%).
+                                </>
+                              ) : (
+                                <>
+                                  Holder name does <strong>not</strong> match (best{' '}
+                                  {bankChk.result.nameMatch.score}% vs{' '}
+                                  {bankChk.result.nameMatch.matchedAgainst ??
+                                    'PAN/legal/trade name'}
+                                  ). At least 80% is required — confirm the account belongs to the
+                                  vendor.
+                                </>
+                              )}
+                            </div>
+                          )}
+                          {bankChk.result.nameMatch === undefined && (
+                            <div className="namematch namematch--warn">
+                              Verify the PAN or GST first so the holder name can be matched against
+                              the vendor&apos;s name.
+                            </div>
                           )}
                         </div>
                       )}
-                      {bankChk.result.nameMatch === undefined && (
-                        <div className="namematch namematch--warn">
-                          Verify the PAN or GST first so the holder name can be matched against the
-                          vendor&apos;s name.
-                        </div>
-                      )}
-                    </div>
+                    </>
                   )}
                 </div>
               </section>

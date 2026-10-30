@@ -23,6 +23,7 @@ import {
   validatePan,
   validateGstin,
   validateIfsc,
+  validateSwift,
   CONSTITUTIONS,
   MANAGEMENT,
   PERSON_FIELD_LABELS,
@@ -148,6 +149,8 @@ const draftSchema = z
     pan: optStr(12),
     gstin: optStr(20),
     ifsc: optStr(15),
+    swiftCode: optStr(11),
+    bankHolderName: optStr(200),
     bankAccount: optStr(30),
     bankName: optStr(200),
     branch: optStr(200),
@@ -242,6 +245,8 @@ export const createSchema = z
     pan: z.string().optional(),
     gstin: z.string().optional(),
     ifsc: z.string().optional(),
+    swiftCode: z.string().trim().optional(),
+    bankHolderName: z.string().trim().max(200).optional(),
     bankAccount: z.string().optional(),
     bankName: z.string().optional(),
     branch: z.string().optional(),
@@ -292,6 +297,24 @@ export const createSchema = z
         path: ['ifsc'],
         message: 'IFSC must be four letters, a zero, then six characters (e.g. HDFC0001234).',
       });
+    }
+    if (v.swiftCode && !validateSwift(v.swiftCode).valid) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['swiftCode'],
+        message: validateSwift(v.swiftCode).errors[0],
+      });
+    }
+    // A foreign vendor's bank can't be verified: the holder name and SWIFT code are entered.
+    if (categoryIsForeign(v.categoryKey)) {
+      const need = [
+        ['bankHolderName', 'Enter the account holder name.'],
+        ['bankAccount', 'Enter the bank account number.'],
+        ['swiftCode', 'Enter the SWIFT code.'],
+      ] as const;
+      for (const [k, message] of need) {
+        if (!v[k]?.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [k], message });
+      }
     }
     if (categoryIsForeign(v.categoryKey) && !v.natureOfService?.trim()) {
       ctx.addIssue({
