@@ -18,6 +18,7 @@ import {
   maskPan,
   rcLimitsFromVehicles,
   categoryHasRcLimits,
+  categoryIsForeign,
   newId,
   PERMISSIONS,
   activeReviewStages,
@@ -742,7 +743,10 @@ export class CasesService {
       : Promise.resolve();
     namesDone.catch(() => undefined);
     out.stages = stages;
-    out.reviewStages = activeReviewStages(Boolean(c.infosecRequired));
+    out.reviewStages = activeReviewStages(
+      Boolean(c.infosecRequired),
+      categoryIsForeign(c.categoryKey as string | undefined),
+    );
     out.approvalLevels = normaliseApprovalLevels(c.approvalLevels as string[] | undefined);
 
     // Registry results captured when the vendor was entered (PAN / GST / bank / MSME), decrypted
@@ -1040,7 +1044,7 @@ export class CasesService {
     const infosecRequired = Object.values(isec).some(Boolean);
     // Submitting the case fans it out to the parallel reviewers (FCU/Operation/Legal, + InfoSec
     // when flagged). The case sits in the "review" phase until every active stage is approved.
-    const stages = activeReviewStages(infosecRequired);
+    const stages = activeReviewStages(infosecRequired, categoryIsForeign(input.categoryKey));
     // Approval levels (L1/L2/L3) the category uses; the case keeps them even if the category changes.
     const approvalLevels = normaliseApprovalLevels(category.approvalLevels);
 
@@ -1149,9 +1153,9 @@ export class CasesService {
     };
   }
 
-  /** The parallel review stages that are active for a case (InfoSec only when flagged). */
-  private activeStagesFor(c: { infosecRequired: boolean }): ReviewStage[] {
-    return activeReviewStages(c.infosecRequired);
+  /** The parallel review stages that are active for a case (InfoSec when flagged; no FCU abroad). */
+  private activeStagesFor(c: { infosecRequired: boolean; categoryKey: string }): ReviewStage[] {
+    return activeReviewStages(c.infosecRequired, categoryIsForeign(c.categoryKey));
   }
 
   /** Read the per-stage status rows for the active review stages of a case. */
@@ -1474,6 +1478,7 @@ export class CasesService {
         onBehalfOfId: true,
         assigneeId: true,
         infosecRequired: true,
+        categoryKey: true,
         approvalLevels: true,
         erpRef: true,
       },
@@ -1941,12 +1946,13 @@ export class CasesService {
       isecAccessPii: input.isecAccessPii ?? false,
     };
     const infosecRequired = Object.values(isec).some(Boolean);
-    const active = activeReviewStages(infosecRequired);
+    const foreign = categoryIsForeign(input.categoryKey ?? c.categoryKey);
+    const active = activeReviewStages(infosecRequired, foreign);
 
     // Decide which stages to (re)open. A fresh draft opens the whole active set; otherwise only the
     // stages that were sent back, plus any newly-active stage with no row yet (e.g. InfoSec toggled on).
     const isDraft = c.stage === 'draft';
-    if (isDraft) await this.assertDigiKycDone(id);
+    if (isDraft && !foreign) await this.assertDigiKycDone(id);
     const reopen: ReviewStage[] = [];
     // An approval level that sent the case back; on resubmit the case returns straight to it.
     let returnToLevel: ApprovalLevel | undefined;

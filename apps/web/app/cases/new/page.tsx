@@ -692,6 +692,9 @@ function NewCaseInner() {
   // address are entered directly.
   const isForeign = categoryIsForeign(f.categoryKey);
   const unlocked = panVerified || isForeign;
+  // Digi KYC (and the FCU checks) do not apply to a foreign vendor: its last page submits the case.
+  const steps = isForeign ? STEPS.slice(0, 4) : STEPS;
+  const lastStep = steps.length - 1;
   // PIN code for an Indian address; a foreign vendor without a country yet is asked a zip code.
   const pinIndia = f.addressCountry.trim() ? isIndia(f.addressCountry) : !isForeign;
   // Address dropdowns: every country, and the states of the chosen one (India keeps its own list).
@@ -1234,6 +1237,9 @@ function NewCaseInner() {
   const kycCaseId = editId || draftId;
   const [digiStatus, setDigiStatus] = useState<string | null>(null);
   useEffect(() => {
+    if (step > lastStep) setStep(lastStep);
+  }, [step, lastStep]);
+  useEffect(() => {
     if (step === 4 && !kycCaseId && kind !== 'resubmit') void flushDraft();
   }, [step, kycCaseId, kind, flushDraft]);
 
@@ -1331,10 +1337,13 @@ function NewCaseInner() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    // A new case is submitted only from the Digi KYC step, once the vendor has completed it.
-    if (kind !== 'resubmit' && (step !== 4 || digiStatus !== 'passed')) {
-      if (step === 4) setError('Complete Digi KYC before submitting the case.');
-      return;
+    // A new case is submitted only from the Digi KYC step, once the vendor has completed it; a
+    // foreign vendor (no Digi KYC) is submitted from its last page.
+    if (kind !== 'resubmit') {
+      if (isForeign ? step !== lastStep : step !== 4 || digiStatus !== 'passed') {
+        if (!isForeign && step === 4) setError('Complete Digi KYC before submitting the case.');
+        return;
+      }
     }
     if (panErr || gstErr || ifscErr || sigPanErr || sigMobileErr || sigEmailErr) {
       setError('Fix the highlighted PAN / GST / IFSC / signatory fields before submitting.');
@@ -1428,6 +1437,8 @@ function NewCaseInner() {
       // Convert the InfoSec questionnaire answers to booleans the API expects.
       for (const q of INFOSEC_QUESTIONS)
         payload[q.key] = (f as unknown as Record<string, string>)[q.key] === 'yes';
+      // A case is submitted from its saved draft: make sure one exists.
+      if (!editId && !draftIdRef.current) await flushDraft();
       // Stop autosave and let any save in flight finish, so a stale save cannot land after submit.
       submittedRef.current = true;
       for (let i = 0; i < 100 && savingRef.current; i++)
@@ -1537,7 +1548,7 @@ function NewCaseInner() {
       )}
 
       <p className="step-label" aria-live="polite">
-        Step {step + 1} of {STEPS.length} · <strong>{STEPS[step].title}</strong>
+        Step {step + 1} of {steps.length} · <strong>{steps[Math.min(step, lastStep)].title}</strong>
       </p>
 
       <form
@@ -1547,7 +1558,7 @@ function NewCaseInner() {
           // Enter in a text box must advance the step, not submit a half-filled case.
           if (
             e.key === 'Enter' &&
-            step < STEPS.length - 1 &&
+            step < lastStep &&
             (e.target as HTMLElement).tagName === 'INPUT'
           ) {
             e.preventDefault();
@@ -2784,9 +2795,15 @@ function NewCaseInner() {
                 <button className="btn btn--ghost" type="button" onClick={() => goTo(2)}>
                   Back
                 </button>
-                <button className="btn" type="button" onClick={() => goTo(4)}>
-                  Next
-                </button>
+                {isForeign ? (
+                  <button className="btn" type="submit" disabled={busy}>
+                    {busy ? 'Submitting…' : kind === 'resubmit' ? 'Resubmit case' : 'Submit'}
+                  </button>
+                ) : (
+                  <button className="btn" type="button" onClick={() => goTo(4)}>
+                    Next
+                  </button>
+                )}
                 {draftControls}
               </div>
             </>

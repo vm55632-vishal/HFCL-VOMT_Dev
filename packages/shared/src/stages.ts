@@ -89,7 +89,12 @@ export const STAGE_LABELS: Record<string, string> = {
   rejected: 'Rejected',
 };
 
-/** The review stages that are active for a case: FCU/Operation/Legal always, InfoSec if flagged. */
-export function activeReviewStages(infosecRequired: boolean): ReviewStage[] {
-  return REVIEW_STAGES.filter((s) => s !== 'infosec' || infosecRequired);
+/**
+ * The review stages that are active for a case: Operation/Legal always, InfoSec if flagged, and
+ * FCU except for a foreign vendor (FCU due diligence and its checks do not apply abroad).
+ */
+export function activeReviewStages(infosecRequired: boolean, foreign = false): ReviewStage[] {
+  return REVIEW_STAGES.filter(
+    (s) => (s !== 'infosec' || infosecRequired) && (s !== 'fcu' || !foreign),
+  );
 }
