@@ -3,6 +3,7 @@ import Link from 'next/link';
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useCountries } from '../../../lib/countries';
 import { apiFetch, apiUpload, ApiError } from '../../../lib/api';
 import {
   validatePan,
@@ -677,6 +678,13 @@ function NewCaseInner() {
   // address are entered directly.
   const isForeign = categoryIsForeign(f.categoryKey);
   const unlocked = panVerified || isForeign;
+  // Address dropdowns: every country, and the states of the chosen one (India keeps its own list).
+  const countries = useCountries();
+  const stateOptions: readonly string[] = !f.addressCountry.trim()
+    ? []
+    : /^india$/i.test(f.addressCountry.trim())
+      ? INDIAN_STATES
+      : (countries?.find((c) => c.name === f.addressCountry)?.regions ?? []);
   // The PAN has no GST registration: the address can't come from the GST registry, so ask for it.
   const noGst =
     panVerified &&
@@ -1786,41 +1794,52 @@ function NewCaseInner() {
                     </label>
                     <label>
                       Country
-                      <input
+                      <select
                         required
-                        maxLength={100}
                         value={f.addressCountry}
-                        onChange={(e) => set('addressCountry', e.target.value)}
+                        onChange={(e) =>
+                          setF((prev) => ({
+                            ...prev,
+                            addressCountry: e.target.value,
+                            // The state belongs to the previous country.
+                            addressState: '',
+                          }))
+                        }
                         autoComplete="country-name"
-                      />
+                      >
+                        <option value="">{countries ? 'Select country…' : 'Loading…'}</option>
+                        {f.addressCountry &&
+                          !countries?.some((c) => c.name === f.addressCountry) && (
+                            <option value={f.addressCountry}>{f.addressCountry}</option>
+                          )}
+                        {countries?.map((c) => (
+                          <option key={c.code} value={c.name}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
                     </label>
                     <label>
                       State
-                      {isIndia(f.addressCountry) ? (
-                        <select
-                          required
-                          value={f.addressState}
-                          onChange={(e) => set('addressState', e.target.value)}
-                        >
-                          <option value="">Select state…</option>
-                          {f.addressState && !INDIAN_STATES.includes(f.addressState) && (
-                            <option value={f.addressState}>{f.addressState}</option>
-                          )}
-                          {INDIAN_STATES.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          required
-                          maxLength={100}
-                          value={f.addressState}
-                          onChange={(e) => set('addressState', e.target.value)}
-                          autoComplete="address-level1"
-                        />
-                      )}
+                      <select
+                        required
+                        value={f.addressState}
+                        onChange={(e) => set('addressState', e.target.value)}
+                        disabled={!f.addressCountry.trim()}
+                        autoComplete="address-level1"
+                      >
+                        <option value="">
+                          {f.addressCountry.trim() ? 'Select state…' : 'Select the country first'}
+                        </option>
+                        {f.addressState && !stateOptions.includes(f.addressState) && (
+                          <option value={f.addressState}>{f.addressState}</option>
+                        )}
+                        {stateOptions.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
                     </label>
                     <label>
                       City
