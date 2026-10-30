@@ -10,6 +10,7 @@ import {
   validateGstin,
   validateIfsc,
   validateSwift,
+  validateContactNumber,
   rcLimitsFromVehicles,
   categoryHasRcLimits,
   categoryIsForeign,
@@ -623,10 +624,10 @@ function NewCaseInner() {
     f.signatoryPan && !masked(f.signatoryPan) && !validatePan(f.signatoryPan).valid
       ? validatePan(f.signatoryPan).errors[0]
       : null;
-  const sigMobileErr =
-    f.signatoryMobile && !/^[6-9]\d{9}$/.test(f.signatoryMobile.trim())
-      ? 'Enter a valid 10-digit Indian mobile number.'
-      : null;
+  // A foreign signatory gives an international contact number; others a 10-digit Indian mobile.
+  const sigMobileErr = f.signatoryMobile
+    ? (validateContactNumber(f.signatoryMobile, categoryIsForeign(f.categoryKey)).error ?? null)
+    : null;
   const sigEmailErr =
     f.signatoryEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.signatoryEmail.trim())
       ? 'Enter a valid email address.'
@@ -2385,15 +2386,20 @@ function NewCaseInner() {
                     </label>
                   )}
                   <label>
-                    Mobile No.
+                    {isForeign ? 'Contact No.' : 'Mobile No.'}
                     <input
                       value={f.signatoryMobile}
                       onChange={(e) =>
-                        set('signatoryMobile', e.target.value.replace(/\D/g, '').slice(0, 10))
+                        set(
+                          'signatoryMobile',
+                          isForeign
+                            ? e.target.value.replace(/[^\d+ -]/g, '').slice(0, 20)
+                            : e.target.value.replace(/\D/g, '').slice(0, 10),
+                        )
                       }
-                      placeholder="9876543210"
-                      inputMode="numeric"
-                      maxLength={10}
+                      placeholder={isForeign ? '+44 20 7946 0958' : '9876543210'}
+                      inputMode="tel"
+                      maxLength={isForeign ? 20 : 10}
                       className={sigMobileErr ? 'is-invalid' : ''}
                     />
                     {sigMobileErr ? <span className="field-err">{sigMobileErr}</span> : null}

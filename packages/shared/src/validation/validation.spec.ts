@@ -2,6 +2,7 @@ import { validatePan } from './pan';
 import { validateGstin, gstinCheckDigit } from './gstin';
 import { validateIfsc } from './ifsc';
 import { validateSwift } from './swift';
+import { validateContactNumber } from './phone';
 import { EntityType } from '../types';
 
 // A GSTIN built from a known PAN with a correct check digit, for deterministic tests.
@@ -76,5 +77,22 @@ describe('validateSwift', () => {
     expect(validateSwift('DEUTDEF').valid).toBe(false);
     expect(validateSwift('DEUTDEFF50').valid).toBe(false);
     expect(validateSwift('1EUTDEFF').valid).toBe(false);
+  });
+});
+
+describe('validateContactNumber', () => {
+  it('needs a 10-digit Indian mobile for a domestic vendor', () => {
+    expect(validateContactNumber('9876543210', false).valid).toBe(true);
+    expect(validateContactNumber('+44 20 7946 0958', false).valid).toBe(false);
+  });
+  it('accepts an international number for a foreign vendor', () => {
+    expect(validateContactNumber('+44 20 7946 0958', true).valid).toBe(true);
+    expect(validateContactNumber('+1-415-555-0132', true).valid).toBe(true);
+    expect(validateContactNumber('9876543210', true).valid).toBe(true);
+  });
+  it('rejects letters and wrong lengths for a foreign vendor', () => {
+    expect(validateContactNumber('+44 ABC', true).valid).toBe(false);
+    expect(validateContactNumber('+12345', true).valid).toBe(false);
+    expect(validateContactNumber('+1234567890123456', true).valid).toBe(false);
   });
 });

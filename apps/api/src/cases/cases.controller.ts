@@ -24,6 +24,7 @@ import {
   validateGstin,
   validateIfsc,
   validateSwift,
+  validateContactNumber,
   CONSTITUTIONS,
   MANAGEMENT,
   PERSON_FIELD_LABELS,
@@ -144,7 +145,7 @@ const draftSchema = z
     contactPhone: optStr(30),
     signatoryName: optStr(200),
     signatoryEmail: optStr(200),
-    signatoryMobile: optStr(15),
+    signatoryMobile: optStr(20),
     signatoryPan: optStr(12),
     pan: optStr(12),
     gstin: optStr(20),
@@ -238,10 +239,7 @@ export const createSchema = z
     contactPhone: z.string().optional(),
     signatoryName: z.string().max(200).optional(),
     signatoryEmail: z.string().email('Enter a valid email address.').optional(),
-    signatoryMobile: z
-      .string()
-      .regex(/^[6-9]\d{9}$/, 'Mobile must be a 10-digit Indian number.')
-      .optional(),
+    signatoryMobile: z.string().trim().max(20).optional(),
     signatoryPan: z.string().optional(),
     pan: z.string().optional(),
     gstin: z.string().optional(),
@@ -299,6 +297,16 @@ export const createSchema = z
         path: ['ifsc'],
         message: 'IFSC must be four letters, a zero, then six characters (e.g. HDFC0001234).',
       });
+    }
+    if (v.signatoryMobile) {
+      const phone = validateContactNumber(v.signatoryMobile, categoryIsForeign(v.categoryKey));
+      if (!phone.valid) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['signatoryMobile'],
+          message: phone.error!,
+        });
+      }
     }
     if (v.swiftCode && !validateSwift(v.swiftCode).valid) {
       ctx.addIssue({

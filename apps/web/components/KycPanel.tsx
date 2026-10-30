@@ -257,7 +257,12 @@ export default function KycPanel({
               <Icon name="mail" size={14} /> {signatory.email || '—'}
             </li>
             <li title="Mobile">
-              <Icon name="user" size={14} /> {signatory.mobile ? `+91 ${signatory.mobile}` : '—'}
+              <Icon name="user" size={14} />{' '}
+              {signatory.mobile
+                ? signatory.mobile.startsWith('+')
+                  ? signatory.mobile
+                  : `+91 ${signatory.mobile}`
+                : '—'}
             </li>
             <li title="PAN">
               <Icon name="key" size={14} /> {signatory.pan || '—'}
