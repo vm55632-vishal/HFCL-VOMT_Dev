@@ -24,8 +24,8 @@ describe('active review stages', () => {
     expect(activeReviewStages(false)).toEqual(['fcu', 'operation', 'legal']);
     expect(activeReviewStages(true)).toEqual(['infosec', 'fcu', 'operation', 'legal']);
   });
-  it('leaves FCU out for a foreign vendor', () => {
-    expect(activeReviewStages(false, true)).toEqual(['operation', 'legal']);
-    expect(activeReviewStages(true, true)).toEqual(['infosec', 'operation', 'legal']);
+  it('leaves FCU and Operation out for a foreign vendor', () => {
+    expect(activeReviewStages(false, true)).toEqual(['legal']);
+    expect(activeReviewStages(true, true)).toEqual(['infosec', 'legal']);
   });
 });

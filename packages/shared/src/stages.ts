@@ -89,12 +89,15 @@ export const STAGE_LABELS: Record<string, string> = {
   rejected: 'Rejected',
 };
 
+/** Review stages a foreign vendor does not go through: FCU due diligence and Operations. */
+export const FOREIGN_SKIPPED_STAGES: readonly ReviewStage[] = ['fcu', 'operation'];
+
 /**
- * The review stages that are active for a case: Operation/Legal always, InfoSec if flagged, and
- * FCU except for a foreign vendor (FCU due diligence and its checks do not apply abroad).
+ * The review stages that are active for a case: FCU, Operation and Legal, plus InfoSec if flagged.
+ * A foreign vendor skips FCU and Operation, so it is reviewed by Legal (and InfoSec) only.
  */
 export function activeReviewStages(infosecRequired: boolean, foreign = false): ReviewStage[] {
   return REVIEW_STAGES.filter(
-    (s) => (s !== 'infosec' || infosecRequired) && (s !== 'fcu' || !foreign),
+    (s) => (s !== 'infosec' || infosecRequired) && !(foreign && FOREIGN_SKIPPED_STAGES.includes(s)),
   );
 }
