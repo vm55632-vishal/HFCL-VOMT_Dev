@@ -147,6 +147,16 @@ describe('referenceSchema', () => {
       'Enter a valid contact number.',
     );
   });
+  it('accepts an international number written with spaces (foreign vendors)', () => {
+    for (const contactNumber of ['+44 20 7946 0958', '+1 (415) 555-0132', '9819349395']) {
+      expect(referenceSchema.safeParse({ ...ref, contactNumber }).success).toBe(true);
+    }
+  });
+  it('rejects too few or too many digits', () => {
+    for (const contactNumber of ['+1 234', '+1 234 567 890 123 45']) {
+      expect(referenceSchema.safeParse({ ...ref, contactNumber }).success).toBe(false);
+    }
+  });
 });
 
 describe('rcLimitSchema', () => {

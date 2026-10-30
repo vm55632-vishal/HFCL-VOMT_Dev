@@ -193,10 +193,15 @@ export const referenceSchema = z
     contactName: z.string().trim().min(1, 'Enter the contact name.').max(200),
     businessName: z.string().trim().min(1, 'Enter the legal name of the business.').max(200),
     registeredAddress: z.string().trim().min(1, 'Enter the registered address.').max(500),
+    // Indian or international (with + and country code): 7 to 15 digits; spaces, - and () allowed.
     contactNumber: z
       .string()
       .trim()
-      .regex(/^[0-9+\-\s()]{7,15}$/, 'Enter a valid contact number.'),
+      .regex(/^[0-9+\-\s()]{7,20}$/, 'Enter a valid contact number.')
+      .refine((v) => {
+        const digits = v.replace(/\D/g, '').length;
+        return digits >= 7 && digits <= 15;
+      }, 'Enter a valid contact number.'),
     email: z.string().trim().email('Enter a valid email address.').max(200),
   })
   .strict();

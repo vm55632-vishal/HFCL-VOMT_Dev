@@ -2588,9 +2588,10 @@ function NewCaseInner() {
                               type="tel"
                               aria-label={`Reference ${i + 1} contact number`}
                               value={r.contactNumber}
-                              maxLength={15}
-                              pattern="[0-9+\-\s()]{7,15}"
-                              title="Enter a valid contact number"
+                              maxLength={20}
+                              pattern="[0-9+\-\s()]{7,20}"
+                              title="Enter a valid contact number, with the country code for a foreign number"
+                              placeholder={isForeign ? '+44 20 7946 0958' : undefined}
                               required
                               onChange={(e) =>
                                 setReference(i, {
