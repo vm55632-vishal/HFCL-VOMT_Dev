@@ -10,6 +10,7 @@ import {
   validateIfsc,
   rcLimitsFromVehicles,
   categoryHasRcLimits,
+  categoryIsForeign,
   RC_LIMIT_PER_VEHICLE,
   CONSTITUTIONS,
   CONSTITUTION_LABELS,
@@ -562,8 +563,19 @@ function NewCaseInner() {
     setF((prev) => ({ ...prev, [k]: v }));
 
   // Changing the category resets the dependent sub-category.
+  // Moving to a foreign category drops PAN / GST and the default country; moving back restores it.
   const setCategory = (key: string) =>
-    setF((prev) => ({ ...prev, categoryKey: key, subCategoryKey: '' }));
+    setF((prev) => {
+      const next = { ...prev, categoryKey: key, subCategoryKey: '' };
+      if (categoryIsForeign(key)) {
+        next.pan = '';
+        next.gstin = '';
+        if (/^india$/i.test(prev.addressCountry.trim())) next.addressCountry = '';
+      } else if (categoryIsForeign(prev.categoryKey) && !prev.addressCountry.trim()) {
+        next.addressCountry = 'India';
+      }
+      return next;
+    });
 
   const selectedCat = cats.find((c) => c.key === f.categoryKey);
   const subs = selectedCat?.subCategories ?? [];
@@ -660,6 +672,10 @@ function NewCaseInner() {
   // The PAN gates the rest of the form: nothing below it shows until the PAN is verified. In edit
   // mode the PAN was already verified when the case was raised, so the form is unlocked.
   const panVerified = panChk.result?.verified === true || panLocked;
+  // A foreign vendor has no PAN or GST: the form is not gated on a PAN, and the legal name and
+  // address are entered directly.
+  const isForeign = categoryIsForeign(f.categoryKey);
+  const unlocked = panVerified || isForeign;
   // The PAN has no GST registration: the address can't come from the GST registry, so ask for it.
   const noGst =
     panVerified &&
@@ -1034,7 +1050,8 @@ function NewCaseInner() {
   const gstConstitution = gstChk.result?.details?.constitutionOfBusiness;
   const hasGst = !!f.gstin.trim() && !noGst;
   const gstFetchFailed = !!gstChk.result && !gstChk.result.verified;
-  const constitutionEditable = panVerified && !gstConstitution && (!hasGst || gstFetchFailed);
+  const constitutionEditable =
+    isForeign || (panVerified && !gstConstitution && (!hasGst || gstFetchFailed));
   const panSuggestion = constitutionFromPan(f.pan);
   // The PAN the last pre-selection was made for, and the value it picked.
   const lastAuto = useRef<{ pan?: string; value?: string }>({});
@@ -1209,7 +1226,7 @@ function NewCaseInner() {
   // Problems that must be fixed before leaving a step (beyond the browser's own required checks).
   function stepProblem(n: number): string | null {
     if (n === 0) {
-      if (!panVerified) return "Enter and verify the vendor's PAN before continuing.";
+      if (!unlocked) return "Enter and verify the vendor's PAN before continuing.";
       if (panErr || gstErr || ifscErr) {
         return 'Fix the highlighted PAN / GST / IFSC fields before continuing.';
       }
@@ -1546,57 +1563,60 @@ function NewCaseInner() {
           </section>
 
           <section className="card">
-            <h2>Tax identifiers</h2>
+            <h2>{isForeign ? 'Vendor details' : 'Tax identifiers'}</h2>
             <p className="section-intro">
-              Enter the PAN — its registry details and any MSME / Udyam registration load
-              automatically. Then pick a GSTIN and fetch its details to add GST information.
+              {isForeign
+                ? "A foreign vendor has no PAN or GST. Enter the legal name and address as on the vendor's records."
+                : 'Enter the PAN — its registry details and any MSME / Udyam registration load automatically. Then pick a GSTIN and fetch its details to add GST information.'}
             </p>
             <div className="grid2">
-              <label>
-                PAN No.
-                <input
-                  value={f.pan}
-                  onChange={(e) => set('pan', e.target.value.toUpperCase())}
-                  placeholder="ABCDE1234F"
-                  maxLength={10}
-                  readOnly={panLocked}
-                  className={panErr ? 'is-invalid' : ''}
-                />
-                {panLocked ? (
-                  <span className="field-ok">PAN verified when this case was raised.</span>
-                ) : panErr ? (
-                  <span className="field-err">{panErr}</span>
-                ) : panChk.loading ? (
-                  <LookupProgress
-                    label="Checking the PAN with the income-tax registry"
-                    steps={[
-                      'Connecting to the income-tax registry…',
-                      'Fetching PAN holder details…',
-                      'Checking PAN–Aadhaar link status…',
-                      'Looking up GSTINs linked to this PAN…',
-                      'Almost done…',
-                    ]}
+              {!isForeign && (
+                <label>
+                  PAN No.
+                  <input
+                    value={f.pan}
+                    onChange={(e) => set('pan', e.target.value.toUpperCase())}
+                    placeholder="ABCDE1234F"
+                    maxLength={10}
+                    readOnly={panLocked}
+                    className={panErr ? 'is-invalid' : ''}
                   />
-                ) : panChk.result?.verified ? (
-                  <span className="field-ok">
-                    Verified{panChk.result.name ? `: ${panChk.result.name}` : ''}
-                    {panChk.result.status ? ` (${panChk.result.status})` : ''}
-                  </span>
-                ) : panChk.result?.message ? (
-                  <span className="field-hint">{panChk.result.message}</span>
-                ) : (
-                  <span className="field-cap">
-                    Checked automatically against the income-tax registry.
-                  </span>
-                )}
-                {panVerified && msmeChk.loading ? (
-                  <span className="field-cap">Checking MSME / Udyam registration…</span>
-                ) : panVerified && msmeChk.result && !msmeChk.result.verified ? (
-                  <span className="field-cap">
-                    {msmeChk.result.message ?? 'No MSME / Udyam registration for this PAN.'}
-                  </span>
-                ) : null}
-              </label>
+                  {panLocked ? (
+                    <span className="field-ok">PAN verified when this case was raised.</span>
+                  ) : panErr ? (
+                    <span className="field-err">{panErr}</span>
+                  ) : panChk.loading ? (
+                    <LookupProgress
+                      label="Checking the PAN with the income-tax registry"
+                      steps={[
+                        'Connecting to the income-tax registry…',
+                        'Fetching PAN holder details…',
+                        'Checking PAN–Aadhaar link status…',
+                        'Looking up GSTINs linked to this PAN…',
+                        'Almost done…',
+                      ]}
+                    />
+                  ) : panChk.result?.verified ? (
+                    <span className="field-ok">
+                      Verified{panChk.result.name ? `: ${panChk.result.name}` : ''}
+                      {panChk.result.status ? ` (${panChk.result.status})` : ''}
+                    </span>
+                  ) : panChk.result?.message ? (
+                    <span className="field-hint">{panChk.result.message}</span>
+                  ) : (
+                    <span className="field-cap">
+                      Checked automatically against the income-tax registry.
+                    </span>
+                  )}
+                  {panVerified && msmeChk.loading ? (
+                    <span className="field-cap">Checking MSME / Udyam registration…</span>
+                  ) : panVerified && msmeChk.result && !msmeChk.result.verified ? (
+                    <span className="field-cap">
+                      {msmeChk.result.message ?? 'No MSME / Udyam registration for this PAN.'}
+                    </span>
+                  ) : null}
+                </label>
+              )}
               {panVerified && panLocked && (
                 <label>
                   GST No.
@@ -1725,13 +1745,15 @@ function NewCaseInner() {
                 </label>
               )}
 
-              {noGst && (
+              {(noGst || isForeign) && (
                 <fieldset className="span2 noGst">
                   <legend>Vendor address</legend>
-                  <p className="field-cap noGst__note">
-                    This PAN has no GST registration, so the address can&apos;t be fetched. Enter it
-                    as on the vendor&apos;s records.
-                  </p>
+                  {!isForeign && (
+                    <p className="field-cap noGst__note">
+                      This PAN has no GST registration, so the address can&apos;t be fetched. Enter
+                      it as on the vendor&apos;s records.
+                    </p>
+                  )}
                   <div className="grid2">
                     <label className="span2">
                       Legal name
@@ -1957,11 +1979,11 @@ function NewCaseInner() {
             </div>
           </section>
 
-          {!panVerified && (
+          {!unlocked && (
             <p className="note">Verify the vendor&apos;s PAN above to continue filling the case.</p>
           )}
 
-          {panVerified && (
+          {unlocked && (
             <>
               <section className="card">
                 <h2>Bank details</h2>
@@ -2104,7 +2126,7 @@ function NewCaseInner() {
         </div>
 
         <div data-step="1" hidden={step !== 1}>
-          {panVerified && (
+          {unlocked && (
             <>
               <section className="card">
                 <h2>Team structure</h2>
@@ -2142,7 +2164,7 @@ function NewCaseInner() {
           )}
         </div>
         <div data-step="2" hidden={step !== 2}>
-          {panVerified && (
+          {unlocked && (
             <>
               <section className="card">
                 <h2>Information security</h2>
@@ -2297,7 +2319,7 @@ function NewCaseInner() {
         </div>
 
         <div data-step="3" hidden={step !== 3}>
-          {panVerified && (
+          {unlocked && (
             <>
               <section className="card">
                 <h2>Management structure</h2>
@@ -2614,7 +2636,7 @@ function NewCaseInner() {
         </div>
 
         <div data-step="4" hidden={step !== 4}>
-          {panVerified && step === 4 && (
+          {unlocked && step === 4 && (
             <>
               <div className="dk-step-head">
                 <h2>Digi KYC</h2>
