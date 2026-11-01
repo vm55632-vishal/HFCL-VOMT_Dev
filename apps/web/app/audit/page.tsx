@@ -111,7 +111,7 @@ export default function Audit() {
         <table className="tbl">
           <thead>
             <tr>
-              <th>#</th>
+              <th>Sr. No.</th>
               <th>Time</th>
               <th>Actor</th>
               <th>Action</th>

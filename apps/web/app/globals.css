@@ -5561,14 +5561,15 @@ fieldset.formstep:disabled .row-actions {
   color: var(--danger);
 }
 
-/* Management structure table: tick rows, then remove them together */
-.partners__tbl .partners__pick {
+/* ---------- Editable grids (management, references, RC limits) ---------- */
+/* Tick rows, then remove them together; Add / Remove sit at the top right of the grid. */
+.partners__tbl .grid-pick {
   width: 48px;
   min-width: 48px;
   padding-left: 14px;
   padding-right: 6px;
 }
-.partners__pick input {
+.grid-pick input {
   width: 16px;
   height: 16px;
   margin: 0;
@@ -5578,21 +5579,28 @@ fieldset.formstep:disabled .row-actions {
 .partners__tbl tr.is-picked td {
   background: var(--danger-bg);
 }
-.partners__remove:not(:disabled) {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-.partners__remove:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-/* Management structure: Add / Remove at the top right of the grid (Add in the corner) */
-.partners__bar {
+.grid-bar {
   display: flex;
   flex-direction: row-reverse;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
+}
+.grid-bar__note {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.grid-bar__remove:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.grid-bar__remove:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+/* Review step: nothing to tick in a read-only grid. */
+fieldset.formstep:disabled .grid-pick {
+  display: none;
 }

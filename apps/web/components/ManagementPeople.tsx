@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { GridToolbar, PickAllCell, PickCell, useRowPick } from './GridSelect';
 import {
   MANAGEMENT,
   PERSON_FIELD_LABELS,
@@ -219,9 +220,7 @@ export default function ManagementPeople({
         *
       </span>
     ) : null;
-  // Rows ticked for removal. Positions shift when rows are added or removed, so start afresh then.
-  const [picked, setPicked] = useState<Set<number>>(new Set());
-  useEffect(() => setPicked(new Set()), [rows.length]);
+  const pick = useRowPick(rows.length);
   // The grid always has at least one row: the first one is there without clicking Add.
   // Added once per empty grid (effects can run twice in development).
   const seeded = useRef(false);
@@ -236,16 +235,6 @@ export default function ManagementPeople({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows.length, def.single]);
-  // Removing every row would empty the grid, so at least one must stay.
-  const removingAll = picked.size > 0 && picked.size >= rows.length;
-  const allPicked = rows.length > 0 && picked.size === rows.length;
-  const togglePick = (i: number) =>
-    setPicked((cur) => {
-      const next = new Set(cur);
-      if (next.has(i)) next.delete(i);
-      else next.add(i);
-      return next;
-    });
   const label = (k: PersonField) =>
     k === 'name'
       ? `Name of the ${role === 'karta' ? def.noun : def.noun.toLowerCase()}`
@@ -275,51 +264,22 @@ export default function ManagementPeople({
 
   return (
     <>
-      {/* Add and Remove sit at the top right of the grid. */}
-      <div className="partners__bar">
-        <button type="button" className="btn btn--sm" onClick={onAdd}>
-          + Add {def.noun.toLowerCase()}
-        </button>
-        {rows.length > 0 && (
-          <button
-            type="button"
-            className="btn btn--sm btn--ghost partners__remove"
-            disabled={picked.size === 0 || removingAll}
-            title={
-              removingAll
-                ? `At least one ${def.noun.toLowerCase()} is needed. Untick one row to keep it.`
-                : picked.size
-                  ? undefined
-                  : `Tick the ${def.noun.toLowerCase()}s to remove`
-            }
-            onClick={() => onRemove([...picked])}
-          >
-            Remove selected{picked.size ? ` (${picked.size})` : ''}
-          </button>
-        )}
-        {removingAll && (
-          <span className="field-hint">At least one {def.noun.toLowerCase()} must stay.</span>
-        )}
-      </div>
+      {/* Add and Remove sit at the top right of the grid; at least one person stays. */}
+      <GridToolbar
+        noun={def.noun.toLowerCase()}
+        count={rows.length}
+        min={1}
+        pick={pick}
+        onAdd={onAdd}
+        onRemove={onRemove}
+      />
       {rows.length > 0 && (
         <div className="partners__scroll">
           <table className="partners__tbl">
             <thead>
               <tr>
-                <th className="partners__pick">
-                  <input
-                    type="checkbox"
-                    aria-label={`Select all ${def.noun.toLowerCase()}s`}
-                    checked={allPicked}
-                    ref={(el) => {
-                      if (el) el.indeterminate = picked.size > 0 && !allPicked;
-                    }}
-                    onChange={() =>
-                      setPicked(allPicked ? new Set() : new Set(rows.map((_, i) => i)))
-                    }
-                  />
-                </th>
-                <th>#</th>
+                <PickAllCell pick={pick} noun={def.noun.toLowerCase()} />
+                <th>Sr. No.</th>
                 {def.fields.map((k) => (
                   <th key={k}>
                     {label(k)}
@@ -330,15 +290,8 @@ export default function ManagementPeople({
             </thead>
             <tbody>
               {rows.map((p, i) => (
-                <tr key={i} className={picked.has(i) ? 'is-picked' : undefined}>
-                  <td className="partners__pick">
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${def.noun.toLowerCase()} ${i + 1}`}
-                      checked={picked.has(i)}
-                      onChange={() => togglePick(i)}
-                    />
-                  </td>
+                <tr key={i} className={pick.has(i) ? 'is-picked' : undefined}>
+                  <PickCell pick={pick} i={i} noun={def.noun.toLowerCase()} />
                   <td className="partners__n">{i + 1}</td>
                   {def.fields.map((k) => (
                     <td key={k}>

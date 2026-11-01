@@ -39,6 +39,7 @@ import {
 import { explainValidation } from '../../../lib/validation-errors';
 import { Icon } from '../../../components/icons';
 import { initials } from '../../../components/DetailParts';
+import { GridToolbar, PickAllCell, PickCell, useRowPick } from '../../../components/GridSelect';
 import { useModalBehavior } from '../../../components/useModalBehavior';
 
 interface SubCategory {
@@ -1217,12 +1218,11 @@ function NewCaseInner() {
   function addReference() {
     setF((prev) => ({ ...prev, references: [...prev.references, { ...EMPTY_REF }] }));
   }
-  function removeReference(i: number) {
-    setF((prev) =>
-      prev.references.length <= MIN_REFERENCES
-        ? prev
-        : { ...prev, references: prev.references.filter((_, j) => j !== i) },
-    );
+  function removeReferences(rows: number[]) {
+    setF((prev) => {
+      const references = prev.references.filter((_, j) => !rows.includes(j));
+      return references.length < MIN_REFERENCES ? prev : { ...prev, references };
+    });
   }
   function setReference(i: number, patch: Partial<RefRow>) {
     setF((prev) => ({
@@ -1235,8 +1235,8 @@ function NewCaseInner() {
   function addRcLimit() {
     setF((prev) => ({ ...prev, rcLimits: [...prev.rcLimits, { ...EMPTY_RC }] }));
   }
-  function removeRcLimit(i: number) {
-    setF((prev) => ({ ...prev, rcLimits: prev.rcLimits.filter((_, j) => j !== i) }));
+  function removeRcLimits(rows: number[]) {
+    setF((prev) => ({ ...prev, rcLimits: prev.rcLimits.filter((_, j) => !rows.includes(j)) }));
   }
   function setRcLimit(i: number, patch: Partial<RcRow>) {
     setF((prev) => ({
@@ -1255,6 +1255,8 @@ function NewCaseInner() {
   const prevStep = (n: number) => stepOrder[stepOrder.indexOf(n) - 1] ?? n;
   // The proposer's acknowledgement on the review page; asked again whenever they come back to it.
   const [ack, setAck] = useState(false);
+  const refPick = useRowPick(f.references.length);
+  const rcPick = useRowPick(f.rcLimits.length);
   // Digi KYC (last step) runs on the saved case: the draft, or the case being amended.
   const kycCaseId = editId || draftId;
   const [digiStatus, setDigiStatus] = useState<string | null>(null);
@@ -2658,22 +2660,34 @@ function NewCaseInner() {
                   <p className="section-intro">
                     Give at least two references for the vendor. Every field is required.
                   </p>
+                  <GridToolbar
+                    noun="reference"
+                    count={f.references.length}
+                    min={MIN_REFERENCES}
+                    max={10}
+                    pick={refPick}
+                    onAdd={addReference}
+                    onRemove={removeReferences}
+                  >
+                    {f.references.length} added · minimum {MIN_REFERENCES}
+                  </GridToolbar>
                   <div className="partners__scroll">
                     <table className="partners__tbl partners__tbl--refs">
                       <thead>
                         <tr>
-                          <th>#</th>
+                          <PickAllCell pick={refPick} noun="reference" />
+                          <th>Sr. No.</th>
                           <th>Contact name</th>
                           <th>Legal name of the business</th>
                           <th>Registered address</th>
                           <th>Contact number</th>
                           <th>Email ID</th>
-                          <th />
                         </tr>
                       </thead>
                       <tbody>
                         {f.references.map((r, i) => (
-                          <tr key={i}>
+                          <tr key={i} className={refPick.has(i) ? 'is-picked' : undefined}>
+                            <PickCell pick={refPick} i={i} noun="reference" />
                             <td className="partners__n">{i + 1}</td>
                             <td>
                               <input
@@ -2732,37 +2746,10 @@ function NewCaseInner() {
                                 onChange={(e) => setReference(i, { email: e.target.value })}
                               />
                             </td>
-                            <td>
-                              <button
-                                type="button"
-                                className="btn btn--sm btn--ghost"
-                                aria-label={`Remove reference ${i + 1}`}
-                                disabled={f.references.length <= MIN_REFERENCES}
-                                title={
-                                  f.references.length <= MIN_REFERENCES
-                                    ? 'At least two references are required'
-                                    : undefined
-                                }
-                                onClick={() => removeReference(i)}
-                              >
-                                Remove
-                              </button>
-                            </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
-                  </div>
-                  <div className="req__actions">
-                    <button
-                      type="button"
-                      className="btn btn--sm"
-                      disabled={f.references.length >= 10}
-                      onClick={addReference}
-                    >
-                      + Add reference
-                    </button>
-                    <span className="muted tiny">{f.references.length} added · minimum 2</span>
                   </div>
                 </section>
                 {/* RC limits are only asked for a used-car-loan dealer (Vendor Dealer UCL). */}
@@ -2776,12 +2763,30 @@ function NewCaseInner() {
                       {RC_LIMIT_PER_VEHICLE.toLocaleString('en-IN')}. Leave this empty if there are
                       none.
                     </p>
+                    <GridToolbar
+                      noun="RC limit"
+                      count={f.rcLimits.length}
+                      max={20}
+                      pick={rcPick}
+                      onAdd={addRcLimit}
+                      onRemove={removeRcLimits}
+                    >
+                      {f.rcLimits.length > 0 && (
+                        <>
+                          Total RC limit: {'\u20B9'}
+                          {f.rcLimits
+                            .reduce((n, r) => n + (Number(r.rcLimit) || 0), 0)
+                            .toLocaleString('en-IN')}
+                        </>
+                      )}
+                    </GridToolbar>
                     {f.rcLimits.length > 0 && (
                       <div className="partners__scroll">
                         <table className="partners__tbl partners__tbl--rc">
                           <thead>
                             <tr>
-                              <th>#</th>
+                              <PickAllCell pick={rcPick} noun="RC limit" />
+                              <th>Sr. No.</th>
                               <th>Name of the financer</th>
                               <th>RC limit (INR)</th>
                               <th>Number of vehicles</th>
@@ -2789,7 +2794,6 @@ function NewCaseInner() {
                               <th>Credit limit amount (figures)</th>
                               <th>Credit limit amount (words)</th>
                               <th>Remarks</th>
-                              <th />
                             </tr>
                           </thead>
                           <tbody>
@@ -2800,7 +2804,8 @@ function NewCaseInner() {
                               const inr = (n: number | null) =>
                                 n == null ? '\u2014' : `\u20B9 ${n.toLocaleString('en-IN')}`;
                               return (
-                                <tr key={i}>
+                                <tr key={i} className={rcPick.has(i) ? 'is-picked' : undefined}>
+                                  <PickCell pick={rcPick} i={i} noun="RC limit" />
                                   <td className="partners__n">{i + 1}</td>
                                   <td>
                                     <input
@@ -2863,16 +2868,6 @@ function NewCaseInner() {
                                       onChange={(e) => setRcLimit(i, { remarks: e.target.value })}
                                     />
                                   </td>
-                                  <td>
-                                    <button
-                                      type="button"
-                                      className="btn btn--sm btn--ghost"
-                                      aria-label={`Remove RC limit ${i + 1}`}
-                                      onClick={() => removeRcLimit(i)}
-                                    >
-                                      Remove
-                                    </button>
-                                  </td>
                                 </tr>
                               );
                             })}
@@ -2881,24 +2876,6 @@ function NewCaseInner() {
                       </div>
                     )}
                     {f.rcLimits.length === 0 && <p className="muted">No RC limits added yet.</p>}
-                    <div className="req__actions">
-                      <button
-                        type="button"
-                        className="btn btn--sm"
-                        disabled={f.rcLimits.length >= 20}
-                        onClick={addRcLimit}
-                      >
-                        + Add RC limit
-                      </button>
-                      {f.rcLimits.length > 0 && (
-                        <span className="muted tiny">
-                          Total RC limit: {'\u20B9'}
-                          {f.rcLimits
-                            .reduce((n, r) => n + (Number(r.rcLimit) || 0), 0)
-                            .toLocaleString('en-IN')}
-                        </span>
-                      )}
-                    </div>
                   </section>
                 )}
 
