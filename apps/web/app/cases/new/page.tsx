@@ -2684,7 +2684,6 @@ function NewCaseInner() {
                             </span>
                           </th>
                           <th>Legal name of the business</th>
-                          <th>Registered address</th>
                           <th>
                             Contact number
                             <span className="req-star" aria-hidden="true">
@@ -2692,6 +2691,7 @@ function NewCaseInner() {
                             </span>
                           </th>
                           <th>Email ID</th>
+                          <th>Registered address</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2713,17 +2713,6 @@ function NewCaseInner() {
                                 value={r.businessName}
                                 maxLength={200}
                                 onChange={(e) => setReference(i, { businessName: e.target.value })}
-                              />
-                            </td>
-                            <td>
-                              <textarea
-                                aria-label={`Reference ${i + 1} registered address`}
-                                value={r.registeredAddress}
-                                rows={2}
-                                maxLength={500}
-                                onChange={(e) =>
-                                  setReference(i, { registeredAddress: e.target.value })
-                                }
                               />
                             </td>
                             <td>
@@ -2750,6 +2739,17 @@ function NewCaseInner() {
                                 value={r.email}
                                 maxLength={200}
                                 onChange={(e) => setReference(i, { email: e.target.value })}
+                              />
+                            </td>
+                            <td>
+                              <textarea
+                                aria-label={`Reference ${i + 1} registered address`}
+                                value={r.registeredAddress}
+                                rows={2}
+                                maxLength={500}
+                                onChange={(e) =>
+                                  setReference(i, { registeredAddress: e.target.value })
+                                }
                               />
                             </td>
                           </tr>

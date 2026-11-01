@@ -336,9 +336,9 @@ export default function VendorDetailsModal({
                       <tr>
                         <th>Contact name</th>
                         <th>Legal name of the business</th>
-                        <th>Registered address</th>
                         <th>Contact number</th>
                         <th>Email ID</th>
+                        <th>Registered address</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -346,9 +346,9 @@ export default function VendorDetailsModal({
                         <tr key={r.id ?? i}>
                           <td>{r.contactName}</td>
                           <td>{r.businessName}</td>
-                          <td>{r.registeredAddress}</td>
                           <td>{r.contactNumber}</td>
                           <td>{r.email}</td>
+                          <td>{r.registeredAddress}</td>
                         </tr>
                       ))}
                     </tbody>
