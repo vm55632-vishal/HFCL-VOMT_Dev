@@ -119,9 +119,9 @@ describe('management structure by type of constitution', () => {
   it("asks each director for the director's contact and address too", () => {
     const company = { ...base, constitution: 'private_limited' };
     expect(paths({ ...company, partners: [partner] })).toEqual([
-      'partners.0.residencePhone',
-      'partners.0.contact',
       'partners.0.officeAddress',
+      'partners.0.contact',
+      'partners.0.residencePhone',
     ]);
   });
   it('takes exactly one Karta for an HUF', () => {

@@ -137,19 +137,21 @@ export const MANAGEMENT: Record<ManagementRole, ManagementDef> = {
     noun: 'Director',
     single: false,
     fields: [
+      // Order agreed with the business: identity, director's address, PAN, contact and marital
+      // status first; spouse, birth date and the residence details after.
       'name',
-      'dob',
-      'maritalStatus',
       'gender',
       'fatherName',
-      'spouseName',
+      'officeAddress',
       'pan',
+      'contact',
+      'maritalStatus',
+      'spouseName',
+      'dob',
       'mobile',
       'address',
       'pincode',
       'residencePhone',
-      'contact',
-      'officeAddress',
     ],
   },
   karta: {
