@@ -5089,3 +5089,48 @@ div.kyc__row {
 .cf-actionsbar .cf-bulk__text {
   flex: none;
 }
+
+/* ---------- Raise-case form: read-only review page before submitting ---------- */
+.rvw-head {
+  margin-bottom: 12px;
+}
+.rvw-head h2 {
+  margin: 0 0 4px;
+}
+.rvw-sec {
+  margin-bottom: 12px;
+}
+.rvw-sec__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.rvw-sec__head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.rvw-sec .panbox__grid {
+  margin: 0;
+}
+.rvw-ack {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 8px 0 24px;
+  padding: 14px 16px;
+  font-weight: 600;
+  color: var(--heading);
+  background: var(--accent-quiet);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.rvw-ack input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+}

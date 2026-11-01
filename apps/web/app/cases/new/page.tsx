@@ -38,6 +38,7 @@ import {
 } from '../../../components/TeamStructureEditor';
 import { explainValidation } from '../../../lib/validation-errors';
 import { Icon } from '../../../components/icons';
+import { TEAM_GROUPS } from '../../../lib/team-structure';
 
 interface SubCategory {
   key: string;
@@ -304,7 +305,11 @@ const STEPS = [
   { title: 'Questionnaire' },
   { title: 'Management & references' },
   { title: 'Digi KYC' },
+  { title: 'Review & submit' },
 ];
+/** The read-only review page: the proposer checks everything and acknowledges before submitting. */
+const REVIEW_STEP = 5;
+const DIGI_STEP = 4;
 
 // InfoSec questionnaire — any "yes" routes the case to InfoSec review.
 const INFOSEC_QUESTIONS: { key: string; label: string }[] = [
@@ -692,9 +697,6 @@ function NewCaseInner() {
   // address are entered directly.
   const isForeign = categoryIsForeign(f.categoryKey);
   const unlocked = panVerified || isForeign;
-  // Digi KYC (and the FCU checks) do not apply to a foreign vendor: its last page submits the case.
-  const steps = isForeign ? STEPS.slice(0, 4) : STEPS;
-  const lastStep = steps.length - 1;
   // PIN code for an Indian address; a foreign vendor without a country yet is asked a zip code.
   const pinIndia = f.addressCountry.trim() ? isIndia(f.addressCountry) : !isForeign;
   // Address dropdowns: every country, and the states of the chosen one (India keeps its own list).
@@ -1233,12 +1235,24 @@ function NewCaseInner() {
 
   // --- Multi-step form ---
   const [step, setStep] = useState(0);
+  // The pages this vendor goes through, in order. Digi KYC (and the FCU checks) do not apply to a
+  // foreign vendor; every vendor ends on the read-only review page, which submits the case.
+  const stepOrder = isForeign ? [0, 1, 2, 3, REVIEW_STEP] : [0, 1, 2, 3, DIGI_STEP, REVIEW_STEP];
+  const stepPos = Math.max(0, stepOrder.indexOf(step));
+  const nextStep = (n: number) => stepOrder[stepOrder.indexOf(n) + 1] ?? n;
+  const prevStep = (n: number) => stepOrder[stepOrder.indexOf(n) - 1] ?? n;
+  // The proposer's acknowledgement on the review page; asked again whenever they come back to it.
+  const [ack, setAck] = useState(false);
   // Digi KYC (last step) runs on the saved case: the draft, or the case being amended.
   const kycCaseId = editId || draftId;
   const [digiStatus, setDigiStatus] = useState<string | null>(null);
   useEffect(() => {
-    if (step > lastStep) setStep(lastStep);
-  }, [step, lastStep]);
+    if (!stepOrder.includes(step)) setStep(prevStep(REVIEW_STEP));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, isForeign]);
+  useEffect(() => {
+    if (step !== REVIEW_STEP) setAck(false);
+  }, [step]);
   useEffect(() => {
     if (step === 4 && !kycCaseId && kind !== 'resubmit') void flushDraft();
   }, [step, kycCaseId, kind, flushDraft]);
@@ -1269,6 +1283,9 @@ function NewCaseInner() {
           ? 'Fetch the GST details to fill in the type of constitution.'
           : 'Select the type of constitution.';
       }
+    }
+    if (n === DIGI_STEP && kind !== 'resubmit' && digiStatus !== 'passed') {
+      return 'Complete Digi KYC before continuing.';
     }
     if (n === 2) {
       if (isForeign && !f.signAgreement) {
@@ -1337,13 +1354,16 @@ function NewCaseInner() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    // A new case is submitted only from the Digi KYC step, once the vendor has completed it; a
-    // foreign vendor (no Digi KYC) is submitted from its last page.
-    if (kind !== 'resubmit') {
-      if (isForeign ? step !== lastStep : step !== 4 || digiStatus !== 'passed') {
-        if (!isForeign && step === 4) setError('Complete Digi KYC before submitting the case.');
-        return;
-      }
+    // A case is submitted only from the review page, once the proposer has acknowledged the
+    // details, and (except for a foreign vendor or a resubmission) after Digi KYC is completed.
+    if (step !== REVIEW_STEP) return;
+    if (!ack) {
+      setError('Confirm that you have reviewed the details before submitting.');
+      return;
+    }
+    if (kind !== 'resubmit' && !isForeign && digiStatus !== 'passed') {
+      setError('Complete Digi KYC before submitting the case.');
+      return;
     }
     if (panErr || gstErr || ifscErr || sigPanErr || sigMobileErr || sigEmailErr) {
       setError('Fix the highlighted PAN / GST / IFSC / signatory fields before submitting.');
@@ -1548,7 +1568,7 @@ function NewCaseInner() {
       )}
 
       <p className="step-label" aria-live="polite">
-        Step {step + 1} of {steps.length} · <strong>{steps[Math.min(step, lastStep)].title}</strong>
+        Step {stepPos + 1} of {stepOrder.length} · <strong>{STEPS[step].title}</strong>
       </p>
 
       <form
@@ -1558,11 +1578,11 @@ function NewCaseInner() {
           // Enter in a text box must advance the step, not submit a half-filled case.
           if (
             e.key === 'Enter' &&
-            step < lastStep &&
+            step !== REVIEW_STEP &&
             (e.target as HTMLElement).tagName === 'INPUT'
           ) {
             e.preventDefault();
-            goTo(step + 1);
+            goTo(nextStep(step));
           }
         }}
       >
@@ -2795,15 +2815,9 @@ function NewCaseInner() {
                 <button className="btn btn--ghost" type="button" onClick={() => goTo(2)}>
                   Back
                 </button>
-                {isForeign ? (
-                  <button className="btn" type="submit" disabled={busy}>
-                    {busy ? 'Submitting…' : kind === 'resubmit' ? 'Resubmit case' : 'Submit'}
-                  </button>
-                ) : (
-                  <button className="btn" type="button" onClick={() => goTo(4)}>
-                    Next
-                  </button>
-                )}
+                <button className="btn" type="button" onClick={() => goTo(nextStep(3))}>
+                  Next
+                </button>
                 {draftControls}
               </div>
             </>
@@ -2838,10 +2852,10 @@ function NewCaseInner() {
                 <button className="btn btn--ghost" type="button" onClick={() => goTo(3)}>
                   Back
                 </button>
-                {/* A new case is submitted once the vendor has completed Digi KYC. */}
+                {/* The review page follows once the vendor has completed Digi KYC. */}
                 {(digiStatus === 'passed' || kind === 'resubmit') && (
-                  <button className="btn" type="submit" disabled={busy}>
-                    {busy ? 'Submitting…' : kind === 'resubmit' ? 'Resubmit case' : 'Submit'}
+                  <button className="btn" type="button" onClick={() => goTo(REVIEW_STEP)}>
+                    Next
                   </button>
                 )}
                 {draftControls}
@@ -2849,8 +2863,211 @@ function NewCaseInner() {
             </>
           )}
         </div>
+        <div data-step={REVIEW_STEP} hidden={step !== REVIEW_STEP}>
+          {unlocked && step === REVIEW_STEP && (
+            <>
+              <div className="rvw-head">
+                <h2>Review before you submit</h2>
+                <p className="muted">
+                  Check every detail below. Nothing here can be changed on this page: use{' '}
+                  <strong>Edit</strong> on a section to go back and correct it.
+                </p>
+              </div>
+
+              <ReviewSection title="Vendor" onEdit={() => goTo(0)}>
+                <Detail label="Vendor category" value={selectedCat?.name} />
+                <Detail
+                  label="Sub-category"
+                  value={subs.find((x) => x.key === f.subCategoryKey)?.name}
+                />
+                <Detail label="Legal name" value={f.legalName} />
+                <Detail label="Trade name" value={f.tradeName || (hasGst ? '' : f.legalName)} />
+                <Detail
+                  label="Type of constitution"
+                  value={
+                    isConstitution(f.constitution) ? CONSTITUTION_LABELS[f.constitution] : undefined
+                  }
+                />
+                {isForeign && <Detail label="Type of services" value={f.natureOfService} />}
+                {!isForeign && <Detail label="PAN" value={f.pan} />}
+                {!isForeign && <Detail label="GSTIN" value={f.gstin} />}
+                <Detail label="Address" value={f.businessAddress} />
+                <Detail
+                  label="City / state"
+                  value={[f.addressCity, f.addressState].filter(Boolean).join(', ')}
+                />
+                <Detail label={pinIndia ? 'PIN code' : 'Zip code'} value={f.addressPostalCode} />
+                <Detail label="Country" value={f.addressCountry} />
+              </ReviewSection>
+
+              <ReviewSection title="Bank details" onEdit={() => goTo(0)}>
+                {isForeign && <Detail label="Account holder" value={f.bankHolderName} />}
+                <Detail label="Account number" value={f.bankAccount} />
+                {isForeign ? (
+                  <Detail label="SWIFT code" value={f.swiftCode} />
+                ) : (
+                  <Detail label="IFSC" value={f.ifsc} />
+                )}
+                <Detail label="Bank" value={f.bankName} />
+                <Detail label="Branch" value={f.branch} />
+                {!isForeign && bankChk.result?.verified && (
+                  <Detail
+                    label="Verification"
+                    value={`Account ${bankChk.result.details?.active ? 'active' : 'inactive'}${
+                      bankChk.result.details?.holderName
+                        ? ` · holder ${bankChk.result.details.holderName}`
+                        : ''
+                    }`}
+                  />
+                )}
+              </ReviewSection>
+
+              <ReviewSection title="Team structure" onEdit={() => goTo(1)}>
+                {TEAM_GROUPS.flatMap((g) => g.fields).map((fd) => (
+                  <Detail
+                    key={fd.key}
+                    label={fd.label}
+                    value={teamOv[fd.key] ?? teamInfo?.team[fd.key] ?? undefined}
+                  />
+                ))}
+              </ReviewSection>
+
+              <ReviewSection title="Questionnaire" onEdit={() => goTo(2)}>
+                {INFOSEC_QUESTIONS.map((q) => (
+                  <Detail
+                    key={q.key}
+                    label={q.label}
+                    value={(f as unknown as Record<string, string>)[q.key] === 'yes' ? 'Yes' : 'No'}
+                  />
+                ))}
+                {isForeign && (
+                  <Detail
+                    label="Proceed with signing the vendor agreement"
+                    value={f.signAgreement === 'yes' ? 'Yes' : f.signAgreement === 'no' ? 'No' : ''}
+                  />
+                )}
+              </ReviewSection>
+
+              <ReviewSection title="Authorized signatory and SPOC" onEdit={() => goTo(2)}>
+                <Detail label="Signatory name" value={f.signatoryName} />
+                {!isForeign && <Detail label="Signatory PAN" value={f.signatoryPan} />}
+                <Detail
+                  label={isForeign ? 'Signatory contact no.' : 'Signatory mobile'}
+                  value={f.signatoryMobile}
+                />
+                <Detail label="Signatory email" value={f.signatoryEmail} />
+                <Detail label="SPOC name" value={f.contactName} />
+                <Detail label="SPOC phone" value={f.contactPhone} />
+                <Detail label="SPOC email" value={f.contactEmail} />
+              </ReviewSection>
+
+              {mgmtRole && (
+                <ReviewSection
+                  title={`${MANAGEMENT[mgmtRole].noun}${MANAGEMENT[mgmtRole].single ? '' : 's'}`}
+                  onEdit={() => goTo(3)}
+                >
+                  {f.partners.map((p, i) => (
+                    <Detail
+                      key={i}
+                      label={MANAGEMENT[mgmtRole].single ? 'Name' : `#${i + 1}`}
+                      value={[p.name, p.pan].filter(Boolean).join(' · ')}
+                    />
+                  ))}
+                </ReviewSection>
+              )}
+
+              <ReviewSection title="References" onEdit={() => goTo(3)}>
+                {f.references.map((r, i) => (
+                  <Detail
+                    key={i}
+                    label={`Reference ${i + 1}`}
+                    value={[r.contactName, r.businessName, r.contactNumber, r.email]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  />
+                ))}
+              </ReviewSection>
+
+              {categoryHasRcLimits(f.categoryKey) && f.rcLimits.length > 0 && (
+                <ReviewSection title="RC limits" onEdit={() => goTo(3)}>
+                  {f.rcLimits.map((r, i) => (
+                    <Detail
+                      key={i}
+                      label={r.financerName || `Row ${i + 1}`}
+                      value={[
+                        r.rcLimit !== '' ? `Limit ${r.rcLimit}` : '',
+                        r.numberOfVehicles !== '' ? `${r.numberOfVehicles} vehicles` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    />
+                  ))}
+                </ReviewSection>
+              )}
+
+              {!isForeign && (
+                <ReviewSection title="Digi KYC" onEdit={() => goTo(DIGI_STEP)}>
+                  <Detail
+                    label="Status"
+                    value={
+                      digiStatus === 'passed'
+                        ? 'Completed'
+                        : kind === 'resubmit'
+                          ? 'Completed when the case was raised'
+                          : 'Not completed'
+                    }
+                  />
+                </ReviewSection>
+              )}
+
+              <label className="rvw-ack">
+                <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+                <span>
+                  I have reviewed the details above and confirm they are correct and complete.
+                </span>
+              </label>
+
+              <div className="req__actions">
+                <button
+                  className="btn btn--ghost"
+                  type="button"
+                  onClick={() => goTo(prevStep(REVIEW_STEP))}
+                >
+                  Back
+                </button>
+                <button className="btn" type="submit" disabled={busy || !ack}>
+                  {busy ? 'Submitting…' : kind === 'resubmit' ? 'Resubmit case' : 'Submit'}
+                </button>
+                {draftControls}
+              </div>
+            </>
+          )}
+        </div>
       </form>
     </main>
+  );
+}
+
+/** One read-only block of the review page, with an Edit button that returns to its page. */
+function ReviewSection({
+  title,
+  onEdit,
+  children,
+}: {
+  title: string;
+  onEdit: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="card rvw-sec">
+      <div className="rvw-sec__head">
+        <h3>{title}</h3>
+        <button type="button" className="btn btn--sm btn--ghost" onClick={onEdit}>
+          Edit
+        </button>
+      </div>
+      <dl className="panbox__grid">{children}</dl>
+    </section>
   );
 }
 
