@@ -205,6 +205,17 @@ describe('referenceSchema', () => {
       'Enter a valid contact number.',
     );
   });
+  it('needs only the contact name and number', () => {
+    expect(
+      referenceSchema.safeParse({
+        contactName: 'Prabhakar',
+        contactNumber: '9819349395',
+        email: '',
+      }).success,
+    ).toBe(true);
+    expect(referenceSchema.safeParse({ contactNumber: '9819349395' }).success).toBe(false);
+    expect(referenceSchema.safeParse({ contactName: 'Prabhakar' }).success).toBe(false);
+  });
   it('accepts an international number written with spaces (foreign vendors)', () => {
     for (const contactNumber of ['+44 20 7946 0958', '+1 (415) 555-0132', '9819349395']) {
       expect(referenceSchema.safeParse({ ...ref, contactNumber }).success).toBe(true);

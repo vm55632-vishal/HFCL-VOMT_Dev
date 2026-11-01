@@ -2658,7 +2658,8 @@ function NewCaseInner() {
                 <section className="card">
                   <h2>References</h2>
                   <p className="section-intro">
-                    Give at least two references for the vendor. Every field is required.
+                    Give at least two references for the vendor. The contact name and contact number
+                    are required.
                   </p>
                   <GridToolbar
                     noun="reference"
@@ -2676,10 +2677,20 @@ function NewCaseInner() {
                       <thead>
                         <tr>
                           <PickAllCell pick={refPick} noun="reference" />
-                          <th>Contact name</th>
+                          <th>
+                            Contact name
+                            <span className="req-star" aria-hidden="true">
+                              *
+                            </span>
+                          </th>
                           <th>Legal name of the business</th>
                           <th>Registered address</th>
-                          <th>Contact number</th>
+                          <th>
+                            Contact number
+                            <span className="req-star" aria-hidden="true">
+                              *
+                            </span>
+                          </th>
                           <th>Email ID</th>
                         </tr>
                       </thead>
@@ -2701,7 +2712,6 @@ function NewCaseInner() {
                                 aria-label={`Reference ${i + 1} legal name of the business`}
                                 value={r.businessName}
                                 maxLength={200}
-                                required
                                 onChange={(e) => setReference(i, { businessName: e.target.value })}
                               />
                             </td>
@@ -2711,7 +2721,6 @@ function NewCaseInner() {
                                 value={r.registeredAddress}
                                 rows={2}
                                 maxLength={500}
-                                required
                                 onChange={(e) =>
                                   setReference(i, { registeredAddress: e.target.value })
                                 }
@@ -2740,7 +2749,6 @@ function NewCaseInner() {
                                 aria-label={`Reference ${i + 1} email ID`}
                                 value={r.email}
                                 maxLength={200}
-                                required
                                 onChange={(e) => setReference(i, { email: e.target.value })}
                               />
                             </td>

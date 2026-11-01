@@ -196,8 +196,9 @@ const draftSchema = z
 export const referenceSchema = z
   .object({
     contactName: z.string().trim().min(1, 'Enter the contact name.').max(200),
-    businessName: z.string().trim().min(1, 'Enter the legal name of the business.').max(200),
-    registeredAddress: z.string().trim().min(1, 'Enter the registered address.').max(500),
+    // Only the contact name and number are required; the rest is optional.
+    businessName: z.string().trim().max(200).optional(),
+    registeredAddress: z.string().trim().max(500).optional(),
     // Indian or international (with + and country code): 7 to 15 digits; spaces, - and () allowed.
     contactNumber: z
       .string()
@@ -207,7 +208,10 @@ export const referenceSchema = z
         const digits = v.replace(/\D/g, '').length;
         return digits >= 7 && digits <= 15;
       }, 'Enter a valid contact number.'),
-    email: z.string().trim().email('Enter a valid email address.').max(200),
+    email: z.preprocess(
+      (v) => (typeof v === 'string' && !v.trim() ? undefined : v),
+      z.string().trim().email('Enter a valid email address.').max(200).optional(),
+    ),
   })
   .strict();
 
