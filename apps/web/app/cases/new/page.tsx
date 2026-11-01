@@ -1358,7 +1358,7 @@ function NewCaseInner() {
     // details, and (except for a foreign vendor or a resubmission) after Digi KYC is completed.
     if (step !== REVIEW_STEP) return;
     if (!ack) {
-      setError('Confirm that you have reviewed the details before submitting.');
+      setError('Tick the confirmation that the documents are uploaded and the details match them.');
       return;
     }
     if (kind !== 'resubmit' && !isForeign && digiStatus !== 'passed') {
@@ -3023,7 +3023,8 @@ function NewCaseInner() {
               <label className="rvw-ack">
                 <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
                 <span>
-                  I have reviewed the details above and confirm they are correct and complete.
+                  I confirm that the valid documents have been uploaded and that the required
+                  details have been accurately updated based on the uploaded documents.
                 </span>
               </label>
 
