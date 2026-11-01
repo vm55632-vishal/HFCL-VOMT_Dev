@@ -2658,8 +2658,8 @@ function NewCaseInner() {
                 <section className="card">
                   <h2>References</h2>
                   <p className="section-intro">
-                    Give at least two references for the vendor. The contact name and contact number
-                    are required.
+                    Give at least two references for the vendor. The contact name, legal name of the
+                    business and contact number are required.
                   </p>
                   <GridToolbar
                     noun="reference"
@@ -2683,7 +2683,12 @@ function NewCaseInner() {
                               *
                             </span>
                           </th>
-                          <th>Legal name of the business</th>
+                          <th>
+                            Legal name of the business
+                            <span className="req-star" aria-hidden="true">
+                              *
+                            </span>
+                          </th>
                           <th>
                             Contact number
                             <span className="req-star" aria-hidden="true">
@@ -2709,6 +2714,7 @@ function NewCaseInner() {
                             </td>
                             <td>
                               <input
+                                required
                                 aria-label={`Reference ${i + 1} legal name of the business`}
                                 value={r.businessName}
                                 maxLength={200}

@@ -196,8 +196,8 @@ const draftSchema = z
 export const referenceSchema = z
   .object({
     contactName: z.string().trim().min(1, 'Enter the contact name.').max(200),
-    // Only the contact name and number are required; the rest is optional.
-    businessName: z.string().trim().max(200).optional(),
+    // Contact name, business name and number are required; the address and email are optional.
+    businessName: z.string().trim().min(1, 'Enter the legal name of the business.').max(200),
     registeredAddress: z.string().trim().max(500).optional(),
     // Indian or international (with + and country code): 7 to 15 digits; spaces, - and () allowed.
     contactNumber: z

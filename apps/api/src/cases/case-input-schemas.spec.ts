@@ -205,14 +205,18 @@ describe('referenceSchema', () => {
       'Enter a valid contact number.',
     );
   });
-  it('needs only the contact name and number', () => {
+  it('needs the contact name, business name and number', () => {
     expect(
       referenceSchema.safeParse({
         contactName: 'Prabhakar',
+        businessName: 'CRIF',
         contactNumber: '9819349395',
         email: '',
       }).success,
     ).toBe(true);
+    expect(
+      referenceSchema.safeParse({ contactName: 'Prabhakar', contactNumber: '9819349395' }).success,
+    ).toBe(false);
     expect(referenceSchema.safeParse({ contactNumber: '9819349395' }).success).toBe(false);
     expect(referenceSchema.safeParse({ contactName: 'Prabhakar' }).success).toBe(false);
   });
