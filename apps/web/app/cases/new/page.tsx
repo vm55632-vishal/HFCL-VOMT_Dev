@@ -1198,7 +1198,11 @@ function NewCaseInner() {
     setF((prev) => ({ ...prev, partners: [...prev.partners, { ...EMPTY_PERSON }] }));
   }
   function removePartner(rows: number[]) {
-    setF((prev) => ({ ...prev, partners: prev.partners.filter((_, j) => !rows.includes(j)) }));
+    setF((prev) => {
+      const partners = prev.partners.filter((_, j) => !rows.includes(j));
+      // The grid keeps at least one person.
+      return partners.length ? { ...prev, partners } : prev;
+    });
   }
   function setPartner(i: number, patch: Partial<PartnerRow>) {
     setF((prev) => {

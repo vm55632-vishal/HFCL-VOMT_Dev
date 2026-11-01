@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   MANAGEMENT,
   PERSON_FIELD_LABELS,
@@ -222,6 +222,22 @@ export default function ManagementPeople({
   // Rows ticked for removal. Positions shift when rows are added or removed, so start afresh then.
   const [picked, setPicked] = useState<Set<number>>(new Set());
   useEffect(() => setPicked(new Set()), [rows.length]);
+  // The grid always has at least one row: the first one is there without clicking Add.
+  // Added once per empty grid (effects can run twice in development).
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (rows.length > 0) {
+      seeded.current = false;
+      return;
+    }
+    if (!def.single && !seeded.current) {
+      seeded.current = true;
+      onAdd();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows.length, def.single]);
+  // Removing every row would empty the grid, so at least one must stay.
+  const removingAll = picked.size > 0 && picked.size >= rows.length;
   const allPicked = rows.length > 0 && picked.size === rows.length;
   const togglePick = (i: number) =>
     setPicked((cur) => {
@@ -268,12 +284,21 @@ export default function ManagementPeople({
           <button
             type="button"
             className="btn btn--sm btn--ghost partners__remove"
-            disabled={picked.size === 0}
-            title={picked.size ? undefined : `Tick the ${def.noun.toLowerCase()}s to remove`}
+            disabled={picked.size === 0 || removingAll}
+            title={
+              removingAll
+                ? `At least one ${def.noun.toLowerCase()} is needed. Untick one row to keep it.`
+                : picked.size
+                  ? undefined
+                  : `Tick the ${def.noun.toLowerCase()}s to remove`
+            }
             onClick={() => onRemove([...picked])}
           >
             Remove selected{picked.size ? ` (${picked.size})` : ''}
           </button>
+        )}
+        {removingAll && (
+          <span className="field-hint">At least one {def.noun.toLowerCase()} must stay.</span>
         )}
       </div>
       {rows.length > 0 && (
@@ -331,9 +356,6 @@ export default function ManagementPeople({
             </tbody>
           </table>
         </div>
-      )}
-      {rows.length === 0 && (
-        <p className="muted">No {def.noun.toLowerCase()}s added yet. Add at least one.</p>
       )}
     </>
   );
