@@ -5134,3 +5134,313 @@ div.kyc__row {
   margin: 1px 0 0;
   accent-color: var(--accent);
 }
+
+/* ---------- Review & submit page (v2) ---------- */
+.rv2-hero {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  padding: 22px 24px;
+  margin-bottom: 10px;
+  background: linear-gradient(135deg, var(--accent-quiet), var(--panel) 70%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.rv2-hero__avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  font-size: 19px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--accent);
+  border-radius: 16px;
+}
+.rv2-hero__main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.rv2-hero__eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.rv2-hero__name {
+  font-size: 22px;
+  line-height: 1.25;
+  color: var(--heading);
+  overflow-wrap: anywhere;
+}
+.rv2-hero__sub {
+  font-size: 14px;
+  color: var(--muted);
+}
+.rv2-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.rv2-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+}
+.rv2-badge--ok {
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+.rv2-badge--warn {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+.rv2-badge--info {
+  color: var(--accent);
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.rv2-note {
+  margin: 4px 2px 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.rv2-jump {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0;
+  margin-bottom: 8px;
+  background: var(--bg);
+}
+.rv2-jump button {
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.rv2-jump button:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.rv2-sec {
+  margin-bottom: 14px;
+  padding: 18px 22px 20px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  scroll-margin-top: 56px;
+}
+.rv2-sec__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.rv2-sec__head h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+  color: var(--heading);
+}
+.rv2-sec__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  color: var(--accent);
+  background: var(--accent-quiet);
+  border-radius: 9px;
+}
+.rv2-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.rv2-edit:hover,
+.rv2-edit:focus-visible {
+  background: var(--accent-quiet);
+  border-color: var(--accent);
+}
+.rv2-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+.rv2-field {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  min-width: 0;
+}
+.rv2-field--wide {
+  grid-column: 1 / -1;
+}
+.rv2-field__label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.rv2-field__value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  color: var(--heading);
+  overflow-wrap: anywhere;
+}
+.rv2-mono {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+.rv2-ok {
+  padding: 1px 8px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ok);
+  background: var(--ok-bg);
+  border-radius: 999px;
+}
+.rv2-people {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+.rv2-person {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  padding: 12px 14px;
+  background: var(--elevated);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+.rv2-person__role {
+  font-size: 12px;
+  color: var(--muted);
+}
+.rv2-person__name {
+  font-weight: 600;
+  color: var(--heading);
+  overflow-wrap: anywhere;
+}
+.rv2-person__meta {
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.rv2-qa {
+  grid-column: 1 / -1;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rv2-qa li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  font-size: 14px;
+  color: var(--text);
+  border-top: 1px solid var(--border-soft);
+}
+.rv2-qa li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.rv2-yn {
+  flex: none;
+  min-width: 44px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  border-radius: 999px;
+}
+.rv2-yn--no {
+  color: var(--muted);
+  background: var(--elevated);
+}
+.rv2-yn--yes {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+.rv2-yn--ok {
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+.rv2-table {
+  grid-column: 1 / -1;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.rv2-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.rv2-table th {
+  padding: 9px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: left;
+  white-space: nowrap;
+  background: var(--elevated);
+}
+.rv2-table td {
+  padding: 10px 12px;
+  color: var(--heading);
+  border-top: 1px solid var(--border-soft);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .rv2-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .rv2-grid {
+    grid-template-columns: 1fr;
+  }
+  .rv2-hero {
+    flex-direction: column;
+  }
+}

@@ -39,6 +39,7 @@ import {
 import { explainValidation } from '../../../lib/validation-errors';
 import { Icon } from '../../../components/icons';
 import { TEAM_GROUPS } from '../../../lib/team-structure';
+import { initials } from '../../../components/DetailParts';
 
 interface SubCategory {
   key: string;
@@ -2866,159 +2867,382 @@ function NewCaseInner() {
         <div data-step={REVIEW_STEP} hidden={step !== REVIEW_STEP}>
           {unlocked && step === REVIEW_STEP && (
             <>
-              <div className="rvw-head">
-                <h2>Review before you submit</h2>
-                <p className="muted">
-                  Check every detail below. Nothing here can be changed on this page: use{' '}
-                  <strong>Edit</strong> on a section to go back and correct it.
-                </p>
-              </div>
+              {(() => {
+                // What the proposer is about to submit, read-only and grouped like the form.
+                const subName = subs.find((x) => x.key === f.subCategoryKey)?.name;
+                const consName = isConstitution(f.constitution)
+                  ? CONSTITUTION_LABELS[f.constitution]
+                  : undefined;
+                const tradeName = f.tradeName || (hasGst ? '' : f.legalName);
+                const manualAddress = !hasGst || isForeign;
+                const isec = INFOSEC_QUESTIONS.filter(
+                  (q) => (f as unknown as Record<string, string>)[q.key] === 'yes',
+                );
+                const bankOk = !isForeign && bankChk.result?.verified === true;
+                const badges: { label: string; tone: 'ok' | 'warn' | 'info' }[] = [];
+                if (isForeign) badges.push({ label: 'Foreign vendor', tone: 'info' });
+                if (!isForeign && panVerified) badges.push({ label: 'PAN verified', tone: 'ok' });
+                if (gstChk.result?.verified) badges.push({ label: 'GST verified', tone: 'ok' });
+                if (bankOk)
+                  badges.push({
+                    label: bankChk.result?.details?.active
+                      ? 'Bank account active'
+                      : 'Bank account inactive',
+                    tone: bankChk.result?.details?.active ? 'ok' : 'warn',
+                  });
+                if (!isForeign)
+                  badges.push(
+                    digiStatus === 'passed' || kind === 'resubmit'
+                      ? { label: 'Digi KYC completed', tone: 'ok' }
+                      : { label: 'Digi KYC pending', tone: 'warn' },
+                  );
+                badges.push(
+                  isec.length
+                    ? { label: 'Routed to InfoSec review', tone: 'warn' }
+                    : { label: 'No InfoSec review', tone: 'info' },
+                );
+                const sections = [
+                  'Vendor',
+                  'Bank',
+                  'Team',
+                  'Questionnaire',
+                  'Signatory',
+                  ...(mgmtRole ? ['Management'] : []),
+                  'References',
+                  ...(!isForeign ? ['Digi KYC'] : []),
+                ];
+                const jump = (id: string) =>
+                  document
+                    .getElementById(`rv2-${id}`)
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                return (
+                  <>
+                    <div className="rv2-hero">
+                      <span className="rv2-hero__avatar" aria-hidden="true">
+                        {initials(f.legalName) || '?'}
+                      </span>
+                      <div className="rv2-hero__main">
+                        <span className="rv2-hero__eyebrow">Review before you submit</span>
+                        <strong className="rv2-hero__name">{f.legalName || 'Vendor'}</strong>
+                        <span className="rv2-hero__sub">
+                          {[selectedCat?.name, subName, consName].filter(Boolean).join(' · ')}
+                        </span>
+                        <div className="rv2-badges">
+                          {badges.map((b) => (
+                            <span key={b.label} className={`rv2-badge rv2-badge--${b.tone}`}>
+                              <Icon
+                                name={
+                                  b.tone === 'ok' ? 'check' : b.tone === 'warn' ? 'alert' : 'tag'
+                                }
+                                size={14}
+                              />
+                              {b.label}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <p className="rv2-note">
+                      Nothing can be changed on this page. Use <strong>Edit</strong> on a section to
+                      go back and correct it.
+                    </p>
+                    <nav className="rv2-jump" aria-label="Sections">
+                      {sections.map((id) => (
+                        <button key={id} type="button" onClick={() => jump(id)}>
+                          {id}
+                        </button>
+                      ))}
+                    </nav>
 
-              <ReviewSection title="Vendor" onEdit={() => goTo(0)}>
-                <Detail label="Vendor category" value={selectedCat?.name} />
-                <Detail
-                  label="Sub-category"
-                  value={subs.find((x) => x.key === f.subCategoryKey)?.name}
-                />
-                <Detail label="Legal name" value={f.legalName} />
-                <Detail label="Trade name" value={f.tradeName || (hasGst ? '' : f.legalName)} />
-                <Detail
-                  label="Type of constitution"
-                  value={
-                    isConstitution(f.constitution) ? CONSTITUTION_LABELS[f.constitution] : undefined
-                  }
-                />
-                {isForeign && <Detail label="Type of services" value={f.natureOfService} />}
-                {!isForeign && <Detail label="PAN" value={f.pan} />}
-                {!isForeign && <Detail label="GSTIN" value={f.gstin} />}
-                <Detail label="Address" value={f.businessAddress} />
-                <Detail
-                  label="City / state"
-                  value={[f.addressCity, f.addressState].filter(Boolean).join(', ')}
-                />
-                <Detail label={pinIndia ? 'PIN code' : 'Zip code'} value={f.addressPostalCode} />
-                <Detail label="Country" value={f.addressCountry} />
-              </ReviewSection>
+                    <ReviewSection
+                      id="Vendor"
+                      icon="building"
+                      title="Vendor"
+                      onEdit={() => goTo(0)}
+                    >
+                      <RField label="Legal name" value={f.legalName} wide />
+                      <RField label="Trade name" value={tradeName} />
+                      <RField label="Type of constitution" value={consName} />
+                      <RField label="Vendor category" value={selectedCat?.name} />
+                      <RField label="Sub-category" value={subName} />
+                      {isForeign && (
+                        <RField label="Type of services" value={f.natureOfService} wide />
+                      )}
+                      {!isForeign && (
+                        <RField
+                          label="PAN"
+                          value={f.pan}
+                          mono
+                          badge={panVerified ? 'Verified' : undefined}
+                        />
+                      )}
+                      {!isForeign && (
+                        <RField
+                          label="GSTIN"
+                          value={f.gstin || 'Not registered'}
+                          mono={!!f.gstin}
+                          badge={gstChk.result?.verified ? 'Verified' : undefined}
+                        />
+                      )}
+                      <RField
+                        label={manualAddress ? 'Address' : 'Registered address (as per GST)'}
+                        value={f.businessAddress}
+                        wide
+                      />
+                      {manualAddress && (
+                        <>
+                          <RField label="City" value={f.addressCity} />
+                          <RField label="State" value={f.addressState} />
+                          <RField
+                            label={pinIndia ? 'PIN code' : 'Zip code'}
+                            value={f.addressPostalCode}
+                            mono
+                          />
+                          <RField label="Country" value={f.addressCountry} />
+                        </>
+                      )}
+                    </ReviewSection>
 
-              <ReviewSection title="Bank details" onEdit={() => goTo(0)}>
-                {isForeign && <Detail label="Account holder" value={f.bankHolderName} />}
-                <Detail label="Account number" value={f.bankAccount} />
-                {isForeign ? (
-                  <Detail label="SWIFT code" value={f.swiftCode} />
-                ) : (
-                  <Detail label="IFSC" value={f.ifsc} />
-                )}
-                <Detail label="Bank" value={f.bankName} />
-                <Detail label="Branch" value={f.branch} />
-                {!isForeign && bankChk.result?.verified && (
-                  <Detail
-                    label="Verification"
-                    value={`Account ${bankChk.result.details?.active ? 'active' : 'inactive'}${
-                      bankChk.result.details?.holderName
-                        ? ` · holder ${bankChk.result.details.holderName}`
-                        : ''
-                    }`}
-                  />
-                )}
-              </ReviewSection>
+                    <ReviewSection
+                      id="Bank"
+                      icon="bank"
+                      title="Bank details"
+                      onEdit={() => goTo(0)}
+                    >
+                      <RField
+                        label="Account holder"
+                        value={isForeign ? f.bankHolderName : bankChk.result?.details?.holderName}
+                        wide
+                        badge={
+                          bankOk && bankChk.result?.nameMatch?.matched ? 'Name matched' : undefined
+                        }
+                      />
+                      <RField
+                        label="Account number"
+                        value={f.bankAccount.replace(/\s+/g, '').replace(/(.{4})(?=.)/g, '$1 ')}
+                        mono
+                      />
+                      {isForeign ? (
+                        <RField label="SWIFT code" value={f.swiftCode} mono />
+                      ) : (
+                        <RField label="IFSC" value={f.ifsc} mono />
+                      )}
+                      <RField label="Bank" value={f.bankName} />
+                      <RField label="Branch" value={f.branch} />
+                    </ReviewSection>
 
-              <ReviewSection title="Team structure" onEdit={() => goTo(1)}>
-                {TEAM_GROUPS.flatMap((g) => g.fields).map((fd) => (
-                  <Detail
-                    key={fd.key}
-                    label={fd.label}
-                    value={teamOv[fd.key] ?? teamInfo?.team[fd.key] ?? undefined}
-                  />
-                ))}
-              </ReviewSection>
+                    <ReviewSection
+                      id="Team"
+                      icon="users"
+                      title="Team structure"
+                      onEdit={() => goTo(1)}
+                    >
+                      <div className="rv2-people">
+                        {TEAM_GROUPS.map((g) => {
+                          const val = (k: string) => teamOv[k] ?? teamInfo?.team[k] ?? '';
+                          const nameF = g.fields.find((x) => x.kind === 'name');
+                          const mailF = g.fields.find((x) => x.kind === 'email');
+                          const extra = g.fields.filter((x) => x.kind === 'text');
+                          const name = nameF ? val(nameF.key) : '';
+                          const mail = mailF ? val(mailF.key) : '';
+                          return (
+                            <div key={g.title} className="rv2-person">
+                              <span className="rv2-person__role">{g.title}</span>
+                              <span className="rv2-person__name">
+                                {name || <span className="muted">Not set</span>}
+                              </span>
+                              {mail && <span className="rv2-person__meta">{mail}</span>}
+                              {extra.map((x) =>
+                                val(x.key) ? (
+                                  <span key={x.key} className="rv2-person__meta">
+                                    {val(x.key)}
+                                  </span>
+                                ) : null,
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </ReviewSection>
 
-              <ReviewSection title="Questionnaire" onEdit={() => goTo(2)}>
-                {INFOSEC_QUESTIONS.map((q) => (
-                  <Detail
-                    key={q.key}
-                    label={q.label}
-                    value={(f as unknown as Record<string, string>)[q.key] === 'yes' ? 'Yes' : 'No'}
-                  />
-                ))}
-                {isForeign && (
-                  <Detail
-                    label="Proceed with signing the vendor agreement"
-                    value={f.signAgreement === 'yes' ? 'Yes' : f.signAgreement === 'no' ? 'No' : ''}
-                  />
-                )}
-              </ReviewSection>
+                    <ReviewSection
+                      id="Questionnaire"
+                      icon="shield"
+                      title="Questionnaire"
+                      onEdit={() => goTo(2)}
+                    >
+                      <ul className="rv2-qa">
+                        {INFOSEC_QUESTIONS.map((q) => {
+                          const yes = (f as unknown as Record<string, string>)[q.key] === 'yes';
+                          return (
+                            <li key={q.key}>
+                              <span>{q.label}</span>
+                              <span className={`rv2-yn rv2-yn--${yes ? 'yes' : 'no'}`}>
+                                {yes ? 'Yes' : 'No'}
+                              </span>
+                            </li>
+                          );
+                        })}
+                        {isForeign && (
+                          <li>
+                            <span>Proceed with signing the vendor agreement</span>
+                            <span
+                              className={`rv2-yn rv2-yn--${f.signAgreement === 'yes' ? 'ok' : 'no'}`}
+                            >
+                              {f.signAgreement === 'yes'
+                                ? 'Yes'
+                                : f.signAgreement === 'no'
+                                  ? 'No'
+                                  : '—'}
+                            </span>
+                          </li>
+                        )}
+                      </ul>
+                    </ReviewSection>
 
-              <ReviewSection title="Authorized signatory and SPOC" onEdit={() => goTo(2)}>
-                <Detail label="Signatory name" value={f.signatoryName} />
-                {!isForeign && <Detail label="Signatory PAN" value={f.signatoryPan} />}
-                <Detail
-                  label={isForeign ? 'Signatory contact no.' : 'Signatory mobile'}
-                  value={f.signatoryMobile}
-                />
-                <Detail label="Signatory email" value={f.signatoryEmail} />
-                <Detail label="SPOC name" value={f.contactName} />
-                <Detail label="SPOC phone" value={f.contactPhone} />
-                <Detail label="SPOC email" value={f.contactEmail} />
-              </ReviewSection>
+                    <ReviewSection
+                      id="Signatory"
+                      icon="user"
+                      title="Authorized signatory and SPOC"
+                      onEdit={() => goTo(2)}
+                    >
+                      <div className="rv2-people">
+                        <div className="rv2-person">
+                          <span className="rv2-person__role">Authorized signatory</span>
+                          <span className="rv2-person__name">{f.signatoryName || '—'}</span>
+                          {!isForeign && f.signatoryPan && (
+                            <span className="rv2-person__meta rv2-mono">PAN {f.signatoryPan}</span>
+                          )}
+                          {f.signatoryMobile && (
+                            <span className="rv2-person__meta">{f.signatoryMobile}</span>
+                          )}
+                          {f.signatoryEmail && (
+                            <span className="rv2-person__meta">{f.signatoryEmail}</span>
+                          )}
+                        </div>
+                        <div className="rv2-person">
+                          <span className="rv2-person__role">Business SPOC</span>
+                          <span className="rv2-person__name">{f.contactName || '—'}</span>
+                          {f.contactPhone && (
+                            <span className="rv2-person__meta">{f.contactPhone}</span>
+                          )}
+                          {f.contactEmail && (
+                            <span className="rv2-person__meta">{f.contactEmail}</span>
+                          )}
+                        </div>
+                      </div>
+                    </ReviewSection>
 
-              {mgmtRole && (
-                <ReviewSection
-                  title={`${MANAGEMENT[mgmtRole].noun}${MANAGEMENT[mgmtRole].single ? '' : 's'}`}
-                  onEdit={() => goTo(3)}
-                >
-                  {f.partners.map((p, i) => (
-                    <Detail
-                      key={i}
-                      label={MANAGEMENT[mgmtRole].single ? 'Name' : `#${i + 1}`}
-                      value={[p.name, p.pan].filter(Boolean).join(' · ')}
-                    />
-                  ))}
-                </ReviewSection>
-              )}
+                    {mgmtRole && (
+                      <ReviewSection
+                        id="Management"
+                        icon="briefcase"
+                        title={`Management structure — ${MANAGEMENT[mgmtRole].noun}${MANAGEMENT[mgmtRole].single ? '' : 's'}`}
+                        onEdit={() => goTo(3)}
+                      >
+                        <div className="rv2-table">
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>Name</th>
+                                <th>PAN</th>
+                                <th>Date of birth</th>
+                                <th>Mobile</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {f.partners.map((p, i) => (
+                                <tr key={i}>
+                                  <td>{p.name || '—'}</td>
+                                  <td className="rv2-mono">{p.pan || '—'}</td>
+                                  <td>{p.dob || '—'}</td>
+                                  <td>{p.mobile || p.residencePhone || '—'}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </ReviewSection>
+                    )}
 
-              <ReviewSection title="References" onEdit={() => goTo(3)}>
-                {f.references.map((r, i) => (
-                  <Detail
-                    key={i}
-                    label={`Reference ${i + 1}`}
-                    value={[r.contactName, r.businessName, r.contactNumber, r.email]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  />
-                ))}
-              </ReviewSection>
+                    <ReviewSection
+                      id="References"
+                      icon="list"
+                      title="References"
+                      onEdit={() => goTo(3)}
+                    >
+                      <div className="rv2-table">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Contact</th>
+                              <th>Business</th>
+                              <th>Contact number</th>
+                              <th>Email</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {f.references.map((r, i) => (
+                              <tr key={i}>
+                                <td>{r.contactName || '—'}</td>
+                                <td>{r.businessName || '—'}</td>
+                                <td>{r.contactNumber || '—'}</td>
+                                <td>{r.email || '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      {categoryHasRcLimits(f.categoryKey) && f.rcLimits.length > 0 && (
+                        <div className="rv2-table">
+                          <table>
+                            <thead>
+                              <tr>
+                                <th>Financer</th>
+                                <th>RC limit</th>
+                                <th>Vehicles</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {f.rcLimits.map((r, i) => (
+                                <tr key={i}>
+                                  <td>{r.financerName || '—'}</td>
+                                  <td>{r.rcLimit === '' ? '—' : r.rcLimit}</td>
+                                  <td>{r.numberOfVehicles === '' ? '—' : r.numberOfVehicles}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </ReviewSection>
 
-              {categoryHasRcLimits(f.categoryKey) && f.rcLimits.length > 0 && (
-                <ReviewSection title="RC limits" onEdit={() => goTo(3)}>
-                  {f.rcLimits.map((r, i) => (
-                    <Detail
-                      key={i}
-                      label={r.financerName || `Row ${i + 1}`}
-                      value={[
-                        r.rcLimit !== '' ? `Limit ${r.rcLimit}` : '',
-                        r.numberOfVehicles !== '' ? `${r.numberOfVehicles} vehicles` : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    />
-                  ))}
-                </ReviewSection>
-              )}
-
-              {!isForeign && (
-                <ReviewSection title="Digi KYC" onEdit={() => goTo(DIGI_STEP)}>
-                  <Detail
-                    label="Status"
-                    value={
-                      digiStatus === 'passed'
-                        ? 'Completed'
-                        : kind === 'resubmit'
-                          ? 'Completed when the case was raised'
-                          : 'Not completed'
-                    }
-                  />
-                </ReviewSection>
-              )}
+                    {!isForeign && (
+                      <ReviewSection
+                        id="Digi KYC"
+                        icon="check"
+                        title="Digi KYC"
+                        onEdit={() => goTo(DIGI_STEP)}
+                      >
+                        <RField
+                          label="Status"
+                          value={
+                            digiStatus === 'passed'
+                              ? 'Completed'
+                              : kind === 'resubmit'
+                                ? 'Completed when the case was raised'
+                                : 'Not completed'
+                          }
+                          badge={
+                            digiStatus === 'passed' || kind === 'resubmit' ? 'Done' : undefined
+                          }
+                        />
+                        <RField label="Authorized signatory" value={f.signatoryName} />
+                      </ReviewSection>
+                    )}
+                  </>
+                );
+              })()}
 
               <label className="rvw-ack">
                 <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
@@ -3051,24 +3275,60 @@ function NewCaseInner() {
 
 /** One read-only block of the review page, with an Edit button that returns to its page. */
 function ReviewSection({
+  id,
+  icon,
   title,
   onEdit,
   children,
 }: {
+  id: string;
+  icon: string;
   title: string;
   onEdit: () => void;
   children: React.ReactNode;
 }) {
   return (
-    <section className="card rvw-sec">
-      <div className="rvw-sec__head">
+    <section className="rv2-sec" id={`rv2-${id}`}>
+      <div className="rv2-sec__head">
+        <span className="rv2-sec__icon" aria-hidden="true">
+          <Icon name={icon} size={18} />
+        </span>
         <h3>{title}</h3>
-        <button type="button" className="btn btn--sm btn--ghost" onClick={onEdit}>
-          Edit
+        <button type="button" className="rv2-edit" onClick={onEdit}>
+          <Icon name="undo" size={14} /> Edit
         </button>
       </div>
-      <dl className="panbox__grid">{children}</dl>
+      <div className="rv2-grid">{children}</div>
     </section>
+  );
+}
+
+/** A label / value pair on the review page; empty values show a dash. */
+function RField({
+  label,
+  value,
+  mono,
+  wide,
+  badge,
+}: {
+  label: string;
+  value?: string | null;
+  mono?: boolean;
+  wide?: boolean;
+  badge?: string;
+}) {
+  return (
+    <div className={`rv2-field${wide ? ' rv2-field--wide' : ''}`}>
+      <span className="rv2-field__label">{label}</span>
+      <span className="rv2-field__value">
+        {value ? (
+          <span className={mono ? 'rv2-mono' : undefined}>{value}</span>
+        ) : (
+          <span className="muted">—</span>
+        )}
+        {badge && <span className="rv2-ok">{badge}</span>}
+      </span>
+    </div>
   );
 }
 
