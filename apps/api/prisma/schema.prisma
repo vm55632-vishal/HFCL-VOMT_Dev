@@ -627,6 +627,8 @@ model CaseGeneral {
   signAgreement   String? @map("sign_agreement")
   /// KYC route: "digital" (Digi KYC) or "manual" (supporting documents); null means digital
   kycMode         String? @map("kyc_mode")
+  /// Vendor agreement: "digital" (signed digitally) or "manual" (signed copy uploaded)
+  agreementMode   String? @map("agreement_mode")
   bankName        String? @map("bank_name")
   branch          String? @map("branch")
   bankAccountEnc  String? @map("bank_account_enc")

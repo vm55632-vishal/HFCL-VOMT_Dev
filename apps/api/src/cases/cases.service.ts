@@ -20,6 +20,7 @@ import {
   categoryHasRcLimits,
   categoryIsForeign,
   MANUAL_KYC_DOC_TYPE,
+  SIGNED_AGREEMENT_DOC_TYPE,
   newId,
   PERMISSIONS,
   activeReviewStages,
@@ -285,6 +286,8 @@ export interface CaseCreateInput {
   signAgreement?: 'yes' | 'no' | string;
   /** KYC route: digital (Digi KYC) or manual (supporting documents). */
   kycMode?: 'digital' | 'manual' | string;
+  /** Vendor agreement: signed digitally, or a signed copy uploaded. */
+  agreementMode?: 'digital' | 'manual' | string;
   bankAccount?: string;
   bankName?: string;
   branch?: string;
@@ -505,6 +508,10 @@ export class CasesService {
       signAgreement:
         input.signAgreement === 'yes' || input.signAgreement === 'no' ? input.signAgreement : null,
       kycMode: input.kycMode === 'manual' || input.kycMode === 'digital' ? input.kycMode : null,
+      agreementMode:
+        input.agreementMode === 'manual' || input.agreementMode === 'digital'
+          ? input.agreementMode
+          : null,
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
       bankAccountEnc: input.bankAccount
@@ -975,6 +982,18 @@ export class CasesService {
         flags.push({ field: 'phone', ref, legalName: r.legalName });
     }
     return flags;
+  }
+
+  /** Manual agreement route: the signed agreement, scanned clean, is on the case. */
+  private async assertSignedAgreement(caseId: string) {
+    const docs = await this.prisma.document.count({
+      where: { caseId, docType: SIGNED_AGREEMENT_DOC_TYPE, status: 'CLEAN' },
+    });
+    if (!docs) {
+      throw new BadRequestException(
+        'Upload the signed vendor agreement before submitting the case.',
+      );
+    }
   }
 
   /** Manual KYC route: at least one supporting document, scanned clean, is on the case. */
@@ -1758,6 +1777,10 @@ export class CasesService {
       signAgreement:
         input.signAgreement === 'yes' || input.signAgreement === 'no' ? input.signAgreement : null,
       kycMode: input.kycMode === 'manual' || input.kycMode === 'digital' ? input.kycMode : null,
+      agreementMode:
+        input.agreementMode === 'manual' || input.agreementMode === 'digital'
+          ? input.agreementMode
+          : null,
       bankName: t(input.bankName),
       branch: t(input.branch),
       businessUnit: t(input.businessUnit),
@@ -1989,6 +2012,8 @@ export class CasesService {
       if (input.kycMode === 'manual') await this.assertManualKycDocs(id);
       else await this.assertDigiKycDone(id);
     }
+    // A manually signed agreement must be uploaded before the case goes for review.
+    if (input.agreementMode === 'manual') await this.assertSignedAgreement(id);
     const reopen: ReviewStage[] = [];
     // An approval level that sent the case back; on resubmit the case returns straight to it.
     let returnToLevel: ApprovalLevel | undefined;
@@ -2075,6 +2100,10 @@ export class CasesService {
       signAgreement:
         input.signAgreement === 'yes' || input.signAgreement === 'no' ? input.signAgreement : null,
       kycMode: input.kycMode === 'manual' || input.kycMode === 'digital' ? input.kycMode : null,
+      agreementMode:
+        input.agreementMode === 'manual' || input.agreementMode === 'digital'
+          ? input.agreementMode
+          : null,
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
       businessUnit: input.businessUnit ?? null,

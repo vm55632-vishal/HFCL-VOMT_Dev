@@ -159,6 +159,7 @@ const draftSchema = z
     bankHolderName: optStr(200),
     signAgreement: optStr(3),
     kycMode: optStr(10),
+    agreementMode: optStr(10),
     bankAccount: optStr(30),
     bankName: optStr(200),
     branch: optStr(200),
@@ -264,6 +265,8 @@ export const createSchema = z
     signAgreement: z.enum(['yes', 'no']).optional(),
     /** KYC route for a domestic vendor; absent means digital (Digi KYC). */
     kycMode: z.enum(['digital', 'manual']).optional(),
+    /** How the vendor agreement is executed: signed digitally, or a signed copy uploaded. */
+    agreementMode: z.enum(['digital', 'manual']).optional(),
     bankAccount: z.string().optional(),
     bankName: z.string().optional(),
     branch: z.string().optional(),

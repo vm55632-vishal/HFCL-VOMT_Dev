@@ -20,7 +20,8 @@ const size = (n: number) =>
     : `${(n / 1024 / 1024).toFixed(1)} MB`;
 
 /**
- * Manual KYC route: the proposer uploads the supporting documents instead of running Digi KYC.
+ * Uploads for a manual route: KYC supporting documents instead of Digi KYC, or the manually signed
+ * vendor agreement.
  * Files go to the case like any other upload (checked by content and malware-scanned).
  */
 export default function ManualKycDocs({
@@ -28,6 +29,8 @@ export default function ManualKycDocs({
   beforeUpload,
   onCount,
   readOnly = false,
+  docType = MANUAL_KYC_DOC_TYPE,
+  what = 'the KYC documents',
 }: {
   caseId: string;
   /** Runs before an upload, e.g. to save the draft first. */
@@ -35,6 +38,10 @@ export default function ManualKycDocs({
   /** Told how many supporting documents are on the case. */
   onCount: (n: number) => void;
   readOnly?: boolean;
+  /** Document type the files are stored as (default: KYC supporting documents). */
+  docType?: string;
+  /** What is being uploaded, for the prompts (e.g. "the signed agreement"). */
+  what?: string;
 }) {
   const [docs, setDocs] = useState<KycDoc[]>([]);
   const [busy, setBusy] = useState(false);
@@ -45,11 +52,11 @@ export default function ManualKycDocs({
   const load = useCallback(async () => {
     try {
       const all = await apiFetch<KycDoc[]>(`/cases/${caseId}/documents`);
-      setDocs(all.filter((d) => d.docType === MANUAL_KYC_DOC_TYPE));
+      setDocs(all.filter((d) => d.docType === docType));
     } catch {
       /* the list stays as it was */
     }
-  }, [caseId]);
+  }, [caseId, docType]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -67,7 +74,7 @@ export default function ManualKycDocs({
       for (const file of list) {
         const form = new FormData();
         form.append('file', file);
-        form.append('docType', MANUAL_KYC_DOC_TYPE);
+        form.append('docType', docType);
         form.append('source', 'vendor_form');
         await apiUpload(`/cases/${caseId}/documents`, form);
       }
@@ -127,7 +134,7 @@ export default function ManualKycDocs({
               <strong>Uploading and scanning…</strong>
             ) : (
               <>
-                <strong>Drag the KYC documents here</strong> or <u>browse</u>
+                <strong>Drag {what} here</strong> or <u>browse</u>
               </>
             )}
           </span>
@@ -170,7 +177,7 @@ export default function ManualKycDocs({
           ))}
         </ul>
       ) : (
-        <p className="muted">No supporting documents uploaded yet. Add at least one.</p>
+        <p className="muted">Nothing uploaded yet. Add at least one file.</p>
       )}
     </div>
   );

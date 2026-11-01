@@ -5639,3 +5639,14 @@ fieldset.formstep:disabled .grid-pick {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Vendor agreement: the upload under the question */
+.agr-upload {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+}
+/* Review step: show what was uploaded, not the drop area */
+fieldset.formstep:disabled .cf-drop {
+  display: none !important;
+}
