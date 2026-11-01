@@ -279,7 +279,6 @@ export default function ManagementPeople({
             <thead>
               <tr>
                 <PickAllCell pick={pick} noun={def.noun.toLowerCase()} />
-                <th>Sr. No.</th>
                 {def.fields.map((k) => (
                   <th key={k}>
                     {label(k)}
@@ -292,7 +291,6 @@ export default function ManagementPeople({
               {rows.map((p, i) => (
                 <tr key={i} className={pick.has(i) ? 'is-picked' : undefined}>
                   <PickCell pick={pick} i={i} noun={def.noun.toLowerCase()} />
-                  <td className="partners__n">{i + 1}</td>
                   {def.fields.map((k) => (
                     <td key={k}>
                       <PersonInput

@@ -2676,7 +2676,6 @@ function NewCaseInner() {
                       <thead>
                         <tr>
                           <PickAllCell pick={refPick} noun="reference" />
-                          <th>Sr. No.</th>
                           <th>Contact name</th>
                           <th>Legal name of the business</th>
                           <th>Registered address</th>
@@ -2688,7 +2687,6 @@ function NewCaseInner() {
                         {f.references.map((r, i) => (
                           <tr key={i} className={refPick.has(i) ? 'is-picked' : undefined}>
                             <PickCell pick={refPick} i={i} noun="reference" />
-                            <td className="partners__n">{i + 1}</td>
                             <td>
                               <input
                                 aria-label={`Reference ${i + 1} contact name`}
@@ -2786,7 +2784,6 @@ function NewCaseInner() {
                           <thead>
                             <tr>
                               <PickAllCell pick={rcPick} noun="RC limit" />
-                              <th>Sr. No.</th>
                               <th>Name of the financer</th>
                               <th>RC limit (INR)</th>
                               <th>Number of vehicles</th>
@@ -2806,7 +2803,6 @@ function NewCaseInner() {
                               return (
                                 <tr key={i} className={rcPick.has(i) ? 'is-picked' : undefined}>
                                   <PickCell pick={rcPick} i={i} noun="RC limit" />
-                                  <td className="partners__n">{i + 1}</td>
                                   <td>
                                     <input
                                       aria-label={`RC limit ${i + 1} name of the financer`}
