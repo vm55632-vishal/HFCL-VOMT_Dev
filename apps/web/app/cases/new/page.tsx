@@ -2902,14 +2902,8 @@ function NewCaseInner() {
                     : { label: 'No InfoSec review', tone: 'info' },
                 );
                 const sections = [
-                  'Vendor',
-                  'Bank',
-                  'Team',
-                  'Questionnaire',
-                  'Signatory',
-                  ...(mgmtRole ? ['Management'] : []),
-                  'References',
-                  ...(!isForeign ? ['Digi KYC'] : []),
+                  { id: 'grp-vendor', label: 'Vendor & tax details' },
+                  { id: 'grp-questionnaire', label: 'Questionnaire' },
                 ];
                 const jump = (id: string) =>
                   document
@@ -2947,299 +2941,309 @@ function NewCaseInner() {
                       go back and correct it.
                     </p>
                     <nav className="rv2-jump" aria-label="Sections">
-                      {sections.map((id) => (
-                        <button key={id} type="button" onClick={() => jump(id)}>
-                          {id}
+                      {sections.map((x) => (
+                        <button key={x.id} type="button" onClick={() => jump(x.id)}>
+                          {x.label}
                         </button>
                       ))}
                     </nav>
 
-                    <ReviewSection
-                      id="Vendor"
-                      icon="building"
-                      title="Vendor"
-                      onEdit={() => goTo(0)}
-                    >
-                      <RField label="Legal name" value={f.legalName} wide />
-                      <RField label="Trade name" value={tradeName} />
-                      <RField label="Type of constitution" value={consName} />
-                      <RField label="Vendor category" value={selectedCat?.name} />
-                      <RField label="Sub-category" value={subName} />
-                      {isForeign && (
-                        <RField label="Type of services" value={f.natureOfService} wide />
-                      )}
-                      {!isForeign && (
-                        <RField
-                          label="PAN"
-                          value={f.pan}
-                          mono
-                          badge={panVerified ? 'Verified' : undefined}
-                        />
-                      )}
-                      {!isForeign && (
-                        <RField
-                          label="GSTIN"
-                          value={f.gstin || 'Not registered'}
-                          mono={!!f.gstin}
-                          badge={gstChk.result?.verified ? 'Verified' : undefined}
-                        />
-                      )}
-                      <RField
-                        label={manualAddress ? 'Address' : 'Registered address (as per GST)'}
-                        value={f.businessAddress}
-                        wide
-                      />
-                      {manualAddress && (
-                        <>
-                          <RField label="City" value={f.addressCity} />
-                          <RField label="State" value={f.addressState} />
+                    <div className="rv2-group" id="rv2-grp-vendor">
+                      <h2 className="rv2-group__title">Vendor &amp; tax details</h2>
+                      <ReviewSection
+                        id="Vendor"
+                        icon="building"
+                        title="Vendor"
+                        onEdit={() => goTo(0)}
+                      >
+                        <RField label="Legal name" value={f.legalName} wide />
+                        <RField label="Trade name" value={tradeName} />
+                        <RField label="Type of constitution" value={consName} />
+                        <RField label="Vendor category" value={selectedCat?.name} />
+                        <RField label="Sub-category" value={subName} />
+                        {isForeign && (
+                          <RField label="Type of services" value={f.natureOfService} wide />
+                        )}
+                        {!isForeign && (
                           <RField
-                            label={pinIndia ? 'PIN code' : 'Zip code'}
-                            value={f.addressPostalCode}
+                            label="PAN"
+                            value={f.pan}
                             mono
+                            badge={panVerified ? 'Verified' : undefined}
                           />
-                          <RField label="Country" value={f.addressCountry} />
-                        </>
-                      )}
-                    </ReviewSection>
+                        )}
+                        {!isForeign && (
+                          <RField
+                            label="GSTIN"
+                            value={f.gstin || 'Not registered'}
+                            mono={!!f.gstin}
+                            badge={gstChk.result?.verified ? 'Verified' : undefined}
+                          />
+                        )}
+                        <RField
+                          label={manualAddress ? 'Address' : 'Registered address (as per GST)'}
+                          value={f.businessAddress}
+                          wide
+                        />
+                        {manualAddress && (
+                          <>
+                            <RField label="City" value={f.addressCity} />
+                            <RField label="State" value={f.addressState} />
+                            <RField
+                              label={pinIndia ? 'PIN code' : 'Zip code'}
+                              value={f.addressPostalCode}
+                              mono
+                            />
+                            <RField label="Country" value={f.addressCountry} />
+                          </>
+                        )}
+                      </ReviewSection>
 
-                    <ReviewSection
-                      id="Bank"
-                      icon="bank"
-                      title="Bank details"
-                      onEdit={() => goTo(0)}
-                    >
-                      <RField
-                        label="Account holder"
-                        value={isForeign ? f.bankHolderName : bankChk.result?.details?.holderName}
-                        wide
-                        badge={
-                          bankOk && bankChk.result?.nameMatch?.matched ? 'Name matched' : undefined
-                        }
-                      />
-                      <RField
-                        label="Account number"
-                        value={f.bankAccount.replace(/\s+/g, '').replace(/(.{4})(?=.)/g, '$1 ')}
-                        mono
-                      />
-                      {isForeign ? (
-                        <RField label="SWIFT code" value={f.swiftCode} mono />
-                      ) : (
-                        <RField label="IFSC" value={f.ifsc} mono />
-                      )}
-                      <RField label="Bank" value={f.bankName} />
-                      <RField label="Branch" value={f.branch} />
-                    </ReviewSection>
+                      <ReviewSection
+                        id="Bank"
+                        icon="bank"
+                        title="Bank details"
+                        onEdit={() => goTo(0)}
+                      >
+                        <RField
+                          label="Account holder"
+                          value={isForeign ? f.bankHolderName : bankChk.result?.details?.holderName}
+                          wide
+                          badge={
+                            bankOk && bankChk.result?.nameMatch?.matched
+                              ? 'Name matched'
+                              : undefined
+                          }
+                        />
+                        <RField
+                          label="Account number"
+                          value={f.bankAccount.replace(/\s+/g, '').replace(/(.{4})(?=.)/g, '$1 ')}
+                          mono
+                        />
+                        {isForeign ? (
+                          <RField label="SWIFT code" value={f.swiftCode} mono />
+                        ) : (
+                          <RField label="IFSC" value={f.ifsc} mono />
+                        )}
+                        <RField label="Bank" value={f.bankName} />
+                        <RField label="Branch" value={f.branch} />
+                      </ReviewSection>
+                    </div>
 
-                    <ReviewSection
-                      id="Team"
-                      icon="users"
-                      title="Team structure"
-                      onEdit={() => goTo(1)}
-                    >
-                      <div className="rv2-people">
-                        {TEAM_GROUPS.map((g) => {
-                          const val = (k: string) => teamOv[k] ?? teamInfo?.team[k] ?? '';
-                          const nameF = g.fields.find((x) => x.kind === 'name');
-                          const mailF = g.fields.find((x) => x.kind === 'email');
-                          const extra = g.fields.filter((x) => x.kind === 'text');
-                          const name = nameF ? val(nameF.key) : '';
-                          const mail = mailF ? val(mailF.key) : '';
-                          return (
-                            <div key={g.title} className="rv2-person">
-                              <span className="rv2-person__role">{g.title}</span>
-                              <span className="rv2-person__name">
-                                {name || <span className="muted">Not set</span>}
-                              </span>
-                              {mail && <span className="rv2-person__meta">{mail}</span>}
-                              {extra.map((x) =>
-                                val(x.key) ? (
-                                  <span key={x.key} className="rv2-person__meta">
-                                    {val(x.key)}
-                                  </span>
-                                ) : null,
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </ReviewSection>
+                    <div className="rv2-group" id="rv2-grp-questionnaire">
+                      <h2 className="rv2-group__title">Questionnaire</h2>
+                      <ReviewSection
+                        id="Team"
+                        icon="users"
+                        title="Team structure"
+                        onEdit={() => goTo(1)}
+                      >
+                        <div className="rv2-people">
+                          {TEAM_GROUPS.map((g) => {
+                            const val = (k: string) => teamOv[k] ?? teamInfo?.team[k] ?? '';
+                            const nameF = g.fields.find((x) => x.kind === 'name');
+                            const mailF = g.fields.find((x) => x.kind === 'email');
+                            const extra = g.fields.filter((x) => x.kind === 'text');
+                            const name = nameF ? val(nameF.key) : '';
+                            const mail = mailF ? val(mailF.key) : '';
+                            return (
+                              <div key={g.title} className="rv2-person">
+                                <span className="rv2-person__role">{g.title}</span>
+                                <span className="rv2-person__name">
+                                  {name || <span className="muted">Not set</span>}
+                                </span>
+                                {mail && <span className="rv2-person__meta">{mail}</span>}
+                                {extra.map((x) =>
+                                  val(x.key) ? (
+                                    <span key={x.key} className="rv2-person__meta">
+                                      {val(x.key)}
+                                    </span>
+                                  ) : null,
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </ReviewSection>
 
-                    <ReviewSection
-                      id="Questionnaire"
-                      icon="shield"
-                      title="Questionnaire"
-                      onEdit={() => goTo(2)}
-                    >
-                      <ul className="rv2-qa">
-                        {INFOSEC_QUESTIONS.map((q) => {
-                          const yes = (f as unknown as Record<string, string>)[q.key] === 'yes';
-                          return (
-                            <li key={q.key}>
-                              <span>{q.label}</span>
-                              <span className={`rv2-yn rv2-yn--${yes ? 'yes' : 'no'}`}>
-                                {yes ? 'Yes' : 'No'}
+                      <ReviewSection
+                        id="Questionnaire"
+                        icon="shield"
+                        title="Questionnaire"
+                        onEdit={() => goTo(2)}
+                      >
+                        <ul className="rv2-qa">
+                          {INFOSEC_QUESTIONS.map((q) => {
+                            const yes = (f as unknown as Record<string, string>)[q.key] === 'yes';
+                            return (
+                              <li key={q.key}>
+                                <span>{q.label}</span>
+                                <span className={`rv2-yn rv2-yn--${yes ? 'yes' : 'no'}`}>
+                                  {yes ? 'Yes' : 'No'}
+                                </span>
+                              </li>
+                            );
+                          })}
+                          {isForeign && (
+                            <li>
+                              <span>Proceed with signing the vendor agreement</span>
+                              <span
+                                className={`rv2-yn rv2-yn--${f.signAgreement === 'yes' ? 'ok' : 'no'}`}
+                              >
+                                {f.signAgreement === 'yes'
+                                  ? 'Yes'
+                                  : f.signAgreement === 'no'
+                                    ? 'No'
+                                    : '—'}
                               </span>
                             </li>
-                          );
-                        })}
-                        {isForeign && (
-                          <li>
-                            <span>Proceed with signing the vendor agreement</span>
-                            <span
-                              className={`rv2-yn rv2-yn--${f.signAgreement === 'yes' ? 'ok' : 'no'}`}
-                            >
-                              {f.signAgreement === 'yes'
-                                ? 'Yes'
-                                : f.signAgreement === 'no'
-                                  ? 'No'
-                                  : '—'}
-                            </span>
-                          </li>
-                        )}
-                      </ul>
-                    </ReviewSection>
+                          )}
+                        </ul>
+                      </ReviewSection>
 
-                    <ReviewSection
-                      id="Signatory"
-                      icon="user"
-                      title="Authorized signatory and SPOC"
-                      onEdit={() => goTo(2)}
-                    >
-                      <div className="rv2-people">
-                        <div className="rv2-person">
-                          <span className="rv2-person__role">Authorized signatory</span>
-                          <span className="rv2-person__name">{f.signatoryName || '—'}</span>
-                          {!isForeign && f.signatoryPan && (
-                            <span className="rv2-person__meta rv2-mono">PAN {f.signatoryPan}</span>
-                          )}
-                          {f.signatoryMobile && (
-                            <span className="rv2-person__meta">{f.signatoryMobile}</span>
-                          )}
-                          {f.signatoryEmail && (
-                            <span className="rv2-person__meta">{f.signatoryEmail}</span>
-                          )}
-                        </div>
-                        <div className="rv2-person">
-                          <span className="rv2-person__role">Business SPOC</span>
-                          <span className="rv2-person__name">{f.contactName || '—'}</span>
-                          {f.contactPhone && (
-                            <span className="rv2-person__meta">{f.contactPhone}</span>
-                          )}
-                          {f.contactEmail && (
-                            <span className="rv2-person__meta">{f.contactEmail}</span>
-                          )}
-                        </div>
-                      </div>
-                    </ReviewSection>
-
-                    {mgmtRole && (
                       <ReviewSection
-                        id="Management"
-                        icon="briefcase"
-                        title={`Management structure — ${MANAGEMENT[mgmtRole].noun}${MANAGEMENT[mgmtRole].single ? '' : 's'}`}
+                        id="Signatory"
+                        icon="user"
+                        title="Authorized signatory and SPOC"
+                        onEdit={() => goTo(2)}
+                      >
+                        <div className="rv2-people">
+                          <div className="rv2-person">
+                            <span className="rv2-person__role">Authorized signatory</span>
+                            <span className="rv2-person__name">{f.signatoryName || '—'}</span>
+                            {!isForeign && f.signatoryPan && (
+                              <span className="rv2-person__meta rv2-mono">
+                                PAN {f.signatoryPan}
+                              </span>
+                            )}
+                            {f.signatoryMobile && (
+                              <span className="rv2-person__meta">{f.signatoryMobile}</span>
+                            )}
+                            {f.signatoryEmail && (
+                              <span className="rv2-person__meta">{f.signatoryEmail}</span>
+                            )}
+                          </div>
+                          <div className="rv2-person">
+                            <span className="rv2-person__role">Business SPOC</span>
+                            <span className="rv2-person__name">{f.contactName || '—'}</span>
+                            {f.contactPhone && (
+                              <span className="rv2-person__meta">{f.contactPhone}</span>
+                            )}
+                            {f.contactEmail && (
+                              <span className="rv2-person__meta">{f.contactEmail}</span>
+                            )}
+                          </div>
+                        </div>
+                      </ReviewSection>
+
+                      {mgmtRole && (
+                        <ReviewSection
+                          id="Management"
+                          icon="briefcase"
+                          title={`Management structure — ${MANAGEMENT[mgmtRole].noun}${MANAGEMENT[mgmtRole].single ? '' : 's'}`}
+                          onEdit={() => goTo(3)}
+                        >
+                          <div className="rv2-table">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>Name</th>
+                                  <th>PAN</th>
+                                  <th>Date of birth</th>
+                                  <th>Mobile</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {f.partners.map((p, i) => (
+                                  <tr key={i}>
+                                    <td>{p.name || '—'}</td>
+                                    <td className="rv2-mono">{p.pan || '—'}</td>
+                                    <td>{p.dob || '—'}</td>
+                                    <td>{p.mobile || p.residencePhone || '—'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </ReviewSection>
+                      )}
+
+                      <ReviewSection
+                        id="References"
+                        icon="list"
+                        title="References"
                         onEdit={() => goTo(3)}
                       >
                         <div className="rv2-table">
                           <table>
                             <thead>
                               <tr>
-                                <th>Name</th>
-                                <th>PAN</th>
-                                <th>Date of birth</th>
-                                <th>Mobile</th>
+                                <th>Contact</th>
+                                <th>Business</th>
+                                <th>Contact number</th>
+                                <th>Email</th>
                               </tr>
                             </thead>
                             <tbody>
-                              {f.partners.map((p, i) => (
+                              {f.references.map((r, i) => (
                                 <tr key={i}>
-                                  <td>{p.name || '—'}</td>
-                                  <td className="rv2-mono">{p.pan || '—'}</td>
-                                  <td>{p.dob || '—'}</td>
-                                  <td>{p.mobile || p.residencePhone || '—'}</td>
+                                  <td>{r.contactName || '—'}</td>
+                                  <td>{r.businessName || '—'}</td>
+                                  <td>{r.contactNumber || '—'}</td>
+                                  <td>{r.email || '—'}</td>
                                 </tr>
                               ))}
                             </tbody>
                           </table>
                         </div>
+                        {categoryHasRcLimits(f.categoryKey) && f.rcLimits.length > 0 && (
+                          <div className="rv2-table">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>Financer</th>
+                                  <th>RC limit</th>
+                                  <th>Vehicles</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {f.rcLimits.map((r, i) => (
+                                  <tr key={i}>
+                                    <td>{r.financerName || '—'}</td>
+                                    <td>{r.rcLimit === '' ? '—' : r.rcLimit}</td>
+                                    <td>{r.numberOfVehicles === '' ? '—' : r.numberOfVehicles}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
                       </ReviewSection>
-                    )}
 
-                    <ReviewSection
-                      id="References"
-                      icon="list"
-                      title="References"
-                      onEdit={() => goTo(3)}
-                    >
-                      <div className="rv2-table">
-                        <table>
-                          <thead>
-                            <tr>
-                              <th>Contact</th>
-                              <th>Business</th>
-                              <th>Contact number</th>
-                              <th>Email</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {f.references.map((r, i) => (
-                              <tr key={i}>
-                                <td>{r.contactName || '—'}</td>
-                                <td>{r.businessName || '—'}</td>
-                                <td>{r.contactNumber || '—'}</td>
-                                <td>{r.email || '—'}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      {categoryHasRcLimits(f.categoryKey) && f.rcLimits.length > 0 && (
-                        <div className="rv2-table">
-                          <table>
-                            <thead>
-                              <tr>
-                                <th>Financer</th>
-                                <th>RC limit</th>
-                                <th>Vehicles</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {f.rcLimits.map((r, i) => (
-                                <tr key={i}>
-                                  <td>{r.financerName || '—'}</td>
-                                  <td>{r.rcLimit === '' ? '—' : r.rcLimit}</td>
-                                  <td>{r.numberOfVehicles === '' ? '—' : r.numberOfVehicles}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
+                      {!isForeign && (
+                        <ReviewSection
+                          id="Digi KYC"
+                          icon="check"
+                          title="Digi KYC"
+                          onEdit={() => goTo(DIGI_STEP)}
+                        >
+                          <RField
+                            label="Status"
+                            value={
+                              digiStatus === 'passed'
+                                ? 'Completed'
+                                : kind === 'resubmit'
+                                  ? 'Completed when the case was raised'
+                                  : 'Not completed'
+                            }
+                            badge={
+                              digiStatus === 'passed' || kind === 'resubmit' ? 'Done' : undefined
+                            }
+                          />
+                          <RField label="Authorized signatory" value={f.signatoryName} />
+                        </ReviewSection>
                       )}
-                    </ReviewSection>
-
-                    {!isForeign && (
-                      <ReviewSection
-                        id="Digi KYC"
-                        icon="check"
-                        title="Digi KYC"
-                        onEdit={() => goTo(DIGI_STEP)}
-                      >
-                        <RField
-                          label="Status"
-                          value={
-                            digiStatus === 'passed'
-                              ? 'Completed'
-                              : kind === 'resubmit'
-                                ? 'Completed when the case was raised'
-                                : 'Not completed'
-                          }
-                          badge={
-                            digiStatus === 'passed' || kind === 'resubmit' ? 'Done' : undefined
-                          }
-                        />
-                        <RField label="Authorized signatory" value={f.signatoryName} />
-                      </ReviewSection>
-                    )}
+                    </div>
                   </>
                 );
               })()}

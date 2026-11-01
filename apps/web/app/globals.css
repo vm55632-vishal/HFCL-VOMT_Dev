@@ -5444,3 +5444,34 @@ div.kyc__row {
     flex-direction: column;
   }
 }
+
+/* Review page: two groups (Vendor & tax details, Questionnaire), each one card of sub-sections. */
+.rv2-group {
+  margin-bottom: 18px;
+  padding: 6px 22px 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  scroll-margin-top: 56px;
+}
+.rv2-group__title {
+  margin: 0;
+  padding: 16px 0 6px;
+  font-size: 18px;
+  color: var(--heading);
+}
+.rv2-group .rv2-sec {
+  margin: 0;
+  padding: 16px 0 20px;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+}
+.rv2-group .rv2-sec__head {
+  padding-bottom: 0;
+  margin-bottom: 14px;
+  border-bottom: 0;
+}
