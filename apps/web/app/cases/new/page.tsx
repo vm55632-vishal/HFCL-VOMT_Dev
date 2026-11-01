@@ -15,7 +15,6 @@ import {
   categoryHasRcLimits,
   categoryIsForeign,
   MANUAL_KYC_DOC_TYPE,
-  SIGNED_AGREEMENT_DOC_TYPE,
   RC_LIMIT_PER_VEHICLE,
   CONSTITUTIONS,
   CONSTITUTION_LABELS,
@@ -275,7 +274,7 @@ const initial = {
   signAgreement: '',
   // KYC route for a domestic vendor ('' = not chosen yet, 'digital' | 'manual').
   kycMode: '',
-  // Vendor agreement: signed digitally or a signed copy uploaded ('' = not chosen yet).
+  // How the vendor agreement will be signed: 'digital' (e-sign) or 'manual' ('' = not chosen yet).
   agreementMode: '',
   bankAccount: '',
   bankName: '',
@@ -1270,10 +1269,8 @@ function NewCaseInner() {
   const kycCaseId = editId || draftId;
   const [digiStatus, setDigiStatus] = useState<string | null>(null);
   const [manualKycDocs, setManualKycDocs] = useState(0);
-  const [agreementDocs, setAgreementDocs] = useState(0);
   // The agreement question applies to every vendor, except a foreign one not signing an agreement.
   const agreementAsked = !isForeign || f.signAgreement === 'yes';
-  const agreementDone = !agreementAsked || f.agreementMode === 'digital' || agreementDocs > 0;
   // KYC is done when Digi KYC passed, or (manual route) supporting documents are uploaded.
   const kycDone =
     kind === 'resubmit' ||
@@ -1348,10 +1345,7 @@ function NewCaseInner() {
         return 'Answer whether to proceed with signing the vendor agreement.';
       }
       if (agreementAsked && !f.agreementMode) {
-        return 'Choose how the vendor agreement will be executed.';
-      }
-      if (agreementAsked && f.agreementMode === 'manual' && agreementDocs === 0) {
-        return 'Upload the signed vendor agreement before continuing.';
+        return 'Choose how the vendor agreement will be signed.';
       }
       if (sigPanErr || sigMobileErr || sigEmailErr || spocEmailErr || spocPhoneErr) {
         return 'Fix the highlighted signatory and SPOC fields before continuing.';
@@ -1421,10 +1415,6 @@ function NewCaseInner() {
     if (step !== REVIEW_STEP) return;
     if (!ack) {
       setError('Tick the confirmation that the documents are uploaded and the details match them.');
-      return;
-    }
-    if (!agreementDone) {
-      setError('Upload the signed vendor agreement before submitting the case.');
       return;
     }
     if (!isForeign && !kycDone) {
@@ -1690,9 +1680,7 @@ function NewCaseInner() {
                 ? [
                     f.agreementMode === 'digital'
                       ? { label: 'Agreement: digital signature', tone: 'info' as const }
-                      : agreementDocs > 0
-                        ? { label: 'Signed agreement uploaded', tone: 'ok' as const }
-                        : { label: 'Signed agreement missing', tone: 'warn' as const },
+                      : { label: 'Agreement: manual signature', tone: 'info' as const },
                   ]
                 : []),
               INFOSEC_QUESTIONS.some(
@@ -2530,8 +2518,7 @@ function NewCaseInner() {
                     {agreementAsked && (
                       <div className="qrow">
                         <span className="qrow__label">
-                          Will the vendor agreement be signed digitally, or will you upload the
-                          manually signed agreement?
+                          How will the vendor agreement be signed?
                         </span>
                         <div className="qrow__opts">
                           <label className="radio">
@@ -2542,7 +2529,7 @@ function NewCaseInner() {
                               checked={f.agreementMode === 'digital'}
                               onChange={() => set('agreementMode', 'digital')}
                             />
-                            Digitally signed
+                            Digitally (e-sign)
                           </label>
                           <label className="radio">
                             <input
@@ -2551,36 +2538,12 @@ function NewCaseInner() {
                               checked={f.agreementMode === 'manual'}
                               onChange={() => set('agreementMode', 'manual')}
                             />
-                            Upload signed copy
+                            Manually (physical signature)
                           </label>
                         </div>
                       </div>
                     )}
                   </div>
-                  {agreementAsked && f.agreementMode === 'manual' && (
-                    <div className="agr-upload">
-                      <p className="section-intro">
-                        Upload the vendor agreement signed by both parties (PDF, JPG or PNG).
-                      </p>
-                      {kycCaseId ? (
-                        <ManualKycDocs
-                          caseId={kycCaseId}
-                          docType={SIGNED_AGREEMENT_DOC_TYPE}
-                          what="the signed agreement"
-                          onCount={setAgreementDocs}
-                          beforeUpload={
-                            kind === 'resubmit'
-                              ? undefined
-                              : async () => {
-                                  await flushDraft();
-                                }
-                          }
-                        />
-                      ) : (
-                        <p className="muted">{draftError ?? 'Saving the draft…'}</p>
-                      )}
-                    </div>
-                  )}
                 </section>
 
                 <section className="card">

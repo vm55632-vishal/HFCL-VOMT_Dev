@@ -265,7 +265,7 @@ export const createSchema = z
     signAgreement: z.enum(['yes', 'no']).optional(),
     /** KYC route for a domestic vendor; absent means digital (Digi KYC). */
     kycMode: z.enum(['digital', 'manual']).optional(),
-    /** How the vendor agreement is executed: signed digitally, or a signed copy uploaded. */
+    /** How the vendor agreement will be signed: digitally (e-sign) or manually. */
     agreementMode: z.enum(['digital', 'manual']).optional(),
     bankAccount: z.string().optional(),
     bankName: z.string().optional(),
