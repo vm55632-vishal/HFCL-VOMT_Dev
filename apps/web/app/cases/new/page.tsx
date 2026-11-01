@@ -39,6 +39,7 @@ import {
 import { explainValidation } from '../../../lib/validation-errors';
 import { Icon } from '../../../components/icons';
 import { initials } from '../../../components/DetailParts';
+import { useModalBehavior } from '../../../components/useModalBehavior';
 
 interface SubCategory {
   key: string;
@@ -1491,34 +1492,16 @@ function NewCaseInner() {
     }
   }
 
+  // Submitted: a confirmation popup, then on to the case's details page.
   if (result) {
     return (
-      <main className="wrap narrow">
-        <h1>{kind === 'resubmit' ? 'Case updated & resubmitted' : 'Case raised'}</h1>
-        <p className="lead">
-          <strong>{result.ref}</strong> · risk tier <span className="pill">{result.tier}</span>
-          {result.riskScore != null && <> (score {result.riskScore})</>}
-        </p>
-        {result.duplicates.length > 0 && (
-          <div className="card">
-            <strong>Possible duplicates ({result.duplicates.length})</strong>
-            <ul>
-              {result.duplicates.map((d, i) => (
-                <li key={i}>
-                  {d.field} matches <code>{d.ref}</code> · {d.legalName}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <div className="req__actions">
-          <Link className="btn" href={`/cases/${result.id}`}>
-            Open case
-          </Link>
-          <Link className="btn btn--ghost" href="/cases">
-            All cases
-          </Link>
-        </div>
+      <main className="wrap">
+        <SubmittedDialog
+          caseRef={result.ref}
+          resubmitted={kind === 'resubmit'}
+          onOpen={() => router.push(`/cases/${result.id}`)}
+          onList={() => router.push('/cases')}
+        />
       </main>
     );
   }
@@ -2954,6 +2937,57 @@ function NewCaseInner() {
         </div>
       </form>
     </main>
+  );
+}
+
+/** Shown once the case is submitted: confirms it and opens the case details. */
+function SubmittedDialog({
+  caseRef,
+  resubmitted,
+  onOpen,
+  onList,
+}: {
+  caseRef: string;
+  resubmitted: boolean;
+  onOpen: () => void;
+  onList: () => void;
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const openRef = useRef<HTMLButtonElement>(null);
+  // Closing the popup (Esc) also goes to the case, so the proposer is never left on a blank page.
+  useModalBehavior({ panelRef, initialFocusRef: openRef, onClose: onOpen });
+  return (
+    <div className="vdm">
+      <div
+        ref={panelRef}
+        className="vdm__panel dlg"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="submitted-title"
+      >
+        <div className="dlg__body sub-dlg">
+          <span className="sub-dlg__icon" aria-hidden="true">
+            <Icon name="check" size={30} />
+          </span>
+          <h2 id="submitted-title">{resubmitted ? 'Request resubmitted' : 'Request submitted'}</h2>
+          <p>
+            Your vendor onboarding request <strong className="sub-dlg__ref">{caseRef}</strong> has
+            been {resubmitted ? 'resubmitted' : 'submitted'} for review.
+          </p>
+          <p className="muted">
+            It is now with the review teams. You can follow its progress on the case page.
+          </p>
+        </div>
+        <div className="dlg__foot">
+          <button type="button" className="btn btn--ghost" onClick={onList}>
+            My cases
+          </button>
+          <button ref={openRef} type="button" className="btn" onClick={onOpen}>
+            Open case
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
