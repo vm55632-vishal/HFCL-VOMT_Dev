@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import {
   MANAGEMENT,
   PERSON_FIELD_LABELS,
+  personFieldRequired,
   type ManagementRole,
   type PersonField,
 } from '@vop/shared';
@@ -47,14 +48,17 @@ function PersonInput({
   field,
   row,
   label,
+  required,
   onChange,
 }: {
   field: PersonField;
   row: PersonRow;
   label: string;
+  /** Whether this role must fill the field. */
+  required: boolean;
   onChange: (patch: Partial<PersonRow>) => void;
 }) {
-  const common = { 'aria-label': label, required: true };
+  const common = { 'aria-label': label, required };
   switch (field) {
     case 'dob':
       return (
@@ -105,7 +109,7 @@ function PersonInput({
           value={row.spouseName}
           maxLength={200}
           disabled={row.maritalStatus !== 'Married'}
-          required={row.maritalStatus === 'Married'}
+          required={required}
           placeholder={row.maritalStatus === 'Married' ? '' : 'n/a'}
           onChange={(e) => onChange({ spouseName: e.target.value })}
         />
@@ -205,6 +209,15 @@ export default function ManagementPeople({
   photo?: ReactNode;
 }) {
   const def = MANAGEMENT[role];
+  const req = (k: PersonField, row?: PersonRow) => personFieldRequired(role, k, row?.maritalStatus);
+  // Mandatory columns carry a red asterisk (the spouse name, when it depends on marital status, does
+  // not, since it is mandatory only for a married person).
+  const star = (k: PersonField) =>
+    (def.required ? def.required.includes(k) : k !== 'spouseName') ? (
+      <span className="req-star" aria-hidden="true">
+        *
+      </span>
+    ) : null;
   const label = (k: PersonField) =>
     k === 'name'
       ? `Name of the ${role === 'karta' ? def.noun : def.noun.toLowerCase()}`
@@ -217,9 +230,11 @@ export default function ManagementPeople({
         {def.fields.map((k) => (
           <label key={k} className={k === 'address' ? 'span2' : undefined}>
             {label(k)} {k === 'spouseName' ? '(if married)' : ''}
+            {star(k)}
             <PersonInput
               field={k}
               row={row}
+              required={req(k, row)}
               label={`${def.noun} ${label(k).toLowerCase()}`}
               onChange={(patch) => onChange(0, patch)}
             />
@@ -239,7 +254,10 @@ export default function ManagementPeople({
               <tr>
                 <th>#</th>
                 {def.fields.map((k) => (
-                  <th key={k}>{label(k)}</th>
+                  <th key={k}>
+                    {label(k)}
+                    {star(k)}
+                  </th>
                 ))}
                 <th />
               </tr>
@@ -253,6 +271,7 @@ export default function ManagementPeople({
                       <PersonInput
                         field={k}
                         row={p}
+                        required={req(k, p)}
                         label={`${def.noun} ${i + 1} ${label(k).toLowerCase()}`}
                         onChange={(patch) => onChange(i, patch)}
                       />

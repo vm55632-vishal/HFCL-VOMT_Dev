@@ -98,6 +98,8 @@ export interface ManagementDef {
   fields: readonly PersonField[];
   /** A photograph must be uploaded (document type `<role>_photo`). */
   photo?: boolean;
+  /** Mandatory fields. When absent, every field is (spouse name only when married). */
+  required?: readonly PersonField[];
 }
 
 export const MANAGEMENT: Record<ManagementRole, ManagementDef> = {
@@ -136,6 +138,8 @@ export const MANAGEMENT: Record<ManagementRole, ManagementDef> = {
   director: {
     noun: 'Director',
     single: false,
+    // Only the first five columns are mandatory for a director; the rest are optional.
+    required: ['name', 'gender', 'fatherName', 'officeAddress', 'pan'],
     fields: [
       // Order agreed with the business: identity, director's address, PAN, contact and marital
       // status first; spouse, birth date and the residence details after.
@@ -172,6 +176,21 @@ export const MANAGEMENT: Record<ManagementRole, ManagementDef> = {
     ],
   },
 };
+
+/**
+ * Whether a person's field must be filled for this role. Roles without an explicit list need every
+ * field, and the spouse name only when the person is married.
+ */
+export function personFieldRequired(
+  role: ManagementRole,
+  field: PersonField,
+  maritalStatus?: string,
+): boolean {
+  const def = MANAGEMENT[role];
+  if (def.required) return def.required.includes(field);
+  if (field === 'spouseName') return maritalStatus === 'Married';
+  return true;
+}
 
 /** Document type of the photograph uploaded for a role that needs one. */
 export const personPhotoDocType = (role: ManagementRole) => `${role}_photo`;

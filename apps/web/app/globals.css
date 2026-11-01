@@ -5553,3 +5553,10 @@ fieldset.formstep:disabled .row-actions {
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   color: var(--accent);
 }
+
+/* Mandatory field marker */
+.req-star {
+  margin-left: 3px;
+  font-weight: 700;
+  color: var(--danger);
+}

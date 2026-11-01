@@ -45,10 +45,8 @@ describe('partnerSchema', () => {
       'Date of birth must be a past date.',
     );
   });
-  it('requires a spouse name when married', () => {
-    expect(messages(partnerSchema, { ...partner, maritalStatus: 'Married' })).toContain(
-      'Spouse name is required when married.',
-    );
+  it('leaves which fields are mandatory to the role (only formats here)', () => {
+    expect(partnerSchema.safeParse({ name: 'Anil Sharma' }).success).toBe(true);
   });
   it('rejects an invalid PAN', () => {
     expect(messages(partnerSchema, { ...partner, pan: 'BAD' })).toContain('Enter a valid PAN.');
@@ -116,13 +114,35 @@ describe('management structure by type of constitution', () => {
     expect(paths({ ...firm, partners: [person] })).toEqual(['partners.0.mobile']);
     expect(paths({ ...firm, partners: [partner, partner] })).toEqual([]);
   });
-  it("asks each director for the director's contact and address too", () => {
+  it('needs only the first five director columns', () => {
     const company = { ...base, constitution: 'private_limited' };
-    expect(paths({ ...company, partners: [partner] })).toEqual([
+    expect(paths({ ...company, partners: [partner] })).toEqual(['partners.0.officeAddress']);
+    expect(
+      paths({
+        ...company,
+        partners: [
+          {
+            name: 'Subhro Bhaduri',
+            gender: 'Male',
+            fatherName: 'Santiram Bhaduri',
+            officeAddress: '5 Park Street, Kolkata',
+            pan: 'ACXPB2045K',
+          },
+        ],
+      }),
+    ).toEqual([]);
+    expect(paths({ ...company, partners: [{ name: 'X' }] })).toEqual([
+      'partners.0.gender',
+      'partners.0.fatherName',
       'partners.0.officeAddress',
-      'partners.0.contact',
-      'partners.0.residencePhone',
+      'partners.0.pan',
     ]);
+  });
+  it("still needs a married partner's spouse name", () => {
+    const firm = { ...base, constitution: 'partnership' };
+    expect(
+      paths({ ...firm, partners: [{ ...partner, maritalStatus: 'Married' }, partner] }),
+    ).toEqual(['partners.0.spouseName']);
   });
   it('takes exactly one Karta for an HUF', () => {
     const karta = { ...person, residencePhone: '01342255667' };

@@ -29,6 +29,7 @@ import {
   MANAGEMENT,
   PERSON_FIELD_LABELS,
   managementRole,
+  personFieldRequired,
   categoryIsForeign,
 } from '@vop/shared';
 import { CurrentUser, type AuthUser } from '../auth/auth-user';
@@ -49,18 +50,23 @@ const phone = (what: string) =>
 export const partnerSchema = z
   .object({
     name: z.string().trim().min(1).max(200),
+    // Which fields are mandatory depends on the role (checked on the case); here only the formats.
     dob: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date of birth must be a valid date.')
       .refine((d) => !Number.isNaN(Date.parse(d)) && new Date(d) < new Date(), {
         message: 'Date of birth must be a past date.',
-      }),
-    maritalStatus: z.enum(['Single', 'Married', 'Divorced', 'Widowed']),
-    gender: z.enum(['Male', 'Female', 'Other']),
-    fatherName: z.string().trim().min(1).max(200),
+      })
+      .optional(),
+    maritalStatus: z.enum(['Single', 'Married', 'Divorced', 'Widowed']).optional(),
+    gender: z.enum(['Male', 'Female', 'Other']).optional(),
+    fatherName: z.string().trim().max(200).optional(),
     spouseName: z.string().trim().max(200).optional(),
-    pan: z.string().refine((v) => validatePan(v).valid, 'Enter a valid PAN.'),
-    address: z.string().trim().min(1).max(500),
+    pan: z
+      .string()
+      .refine((v) => validatePan(v).valid, 'Enter a valid PAN.')
+      .optional(),
+    address: z.string().trim().max(500).optional(),
     mobile: z
       .string()
       .regex(/^[6-9]\d{9}$/, 'Mobile must be a 10-digit Indian number.')
@@ -68,13 +74,12 @@ export const partnerSchema = z
     residencePhone: phone('residence phone number'),
     contact: phone('contact number'),
     officeAddress: z.string().trim().max(500).optional(),
-    pincode: z.string().regex(/^\d{6}$/, 'Pin code must be 6 digits.'),
+    pincode: z
+      .string()
+      .regex(/^\d{6}$/, 'Pin code must be 6 digits.')
+      .optional(),
   })
-  .strict()
-  .refine((p) => p.maritalStatus !== 'Married' || !!p.spouseName, {
-    message: 'Spouse name is required when married.',
-    path: ['spouseName'],
-  });
+  .strict();
 
 // A draft may be saved half-finished: only the category is required and values are stored as typed
 // (format checks run when the case is submitted).
@@ -412,11 +417,14 @@ export const createSchema = z
       }
       people.forEach((p, i) => {
         for (const k of def.fields) {
-          if (k === 'spouseName' || p[k]?.trim()) continue;
+          if (p[k]?.trim() || !personFieldRequired(role, k, p.maritalStatus)) continue;
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             path: ['partners', i, k],
-            message: `Enter the ${PERSON_FIELD_LABELS[k].toLowerCase()}.`,
+            message:
+              k === 'spouseName'
+                ? 'Spouse name is required when married.'
+                : `Enter the ${PERSON_FIELD_LABELS[k].toLowerCase()}.`,
           });
         }
       });
