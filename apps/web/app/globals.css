@@ -5560,3 +5560,29 @@ fieldset.formstep:disabled .row-actions {
   font-weight: 700;
   color: var(--danger);
 }
+
+/* Management structure table: tick rows, then remove them together */
+.partners__tbl .partners__pick {
+  width: 48px;
+  min-width: 48px;
+  padding-left: 14px;
+  padding-right: 6px;
+}
+.partners__pick input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.partners__tbl tr.is-picked td {
+  background: var(--danger-bg);
+}
+.partners__remove:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.partners__remove:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}

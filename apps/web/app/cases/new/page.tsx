@@ -1197,8 +1197,8 @@ function NewCaseInner() {
   function addPartner() {
     setF((prev) => ({ ...prev, partners: [...prev.partners, { ...EMPTY_PERSON }] }));
   }
-  function removePartner(i: number) {
-    setF((prev) => ({ ...prev, partners: prev.partners.filter((_, j) => j !== i) }));
+  function removePartner(rows: number[]) {
+    setF((prev) => ({ ...prev, partners: prev.partners.filter((_, j) => !rows.includes(j)) }));
   }
   function setPartner(i: number, patch: Partial<PartnerRow>) {
     setF((prev) => {

@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   MANAGEMENT,
   PERSON_FIELD_LABELS,
@@ -204,7 +204,8 @@ export default function ManagementPeople({
   rows: PersonRow[];
   onChange: (i: number, patch: Partial<PersonRow>) => void;
   onAdd: () => void;
-  onRemove: (i: number) => void;
+  /** Remove the people at these row positions. */
+  onRemove: (rows: number[]) => void;
   /** Photograph upload, for a role that needs one. */
   photo?: ReactNode;
 }) {
@@ -218,6 +219,17 @@ export default function ManagementPeople({
         *
       </span>
     ) : null;
+  // Rows ticked for removal. Positions shift when rows are added or removed, so start afresh then.
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  useEffect(() => setPicked(new Set()), [rows.length]);
+  const allPicked = rows.length > 0 && picked.size === rows.length;
+  const togglePick = (i: number) =>
+    setPicked((cur) => {
+      const next = new Set(cur);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
   const label = (k: PersonField) =>
     k === 'name'
       ? `Name of the ${role === 'karta' ? def.noun : def.noun.toLowerCase()}`
@@ -252,6 +264,19 @@ export default function ManagementPeople({
           <table className="partners__tbl">
             <thead>
               <tr>
+                <th className="partners__pick">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select all ${def.noun.toLowerCase()}s`}
+                    checked={allPicked}
+                    ref={(el) => {
+                      if (el) el.indeterminate = picked.size > 0 && !allPicked;
+                    }}
+                    onChange={() =>
+                      setPicked(allPicked ? new Set() : new Set(rows.map((_, i) => i)))
+                    }
+                  />
+                </th>
                 <th>#</th>
                 {def.fields.map((k) => (
                   <th key={k}>
@@ -259,12 +284,19 @@ export default function ManagementPeople({
                     {star(k)}
                   </th>
                 ))}
-                <th />
               </tr>
             </thead>
             <tbody>
               {rows.map((p, i) => (
-                <tr key={i}>
+                <tr key={i} className={picked.has(i) ? 'is-picked' : undefined}>
+                  <td className="partners__pick">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${def.noun.toLowerCase()} ${i + 1}`}
+                      checked={picked.has(i)}
+                      onChange={() => togglePick(i)}
+                    />
+                  </td>
                   <td className="partners__n">{i + 1}</td>
                   {def.fields.map((k) => (
                     <td key={k}>
@@ -277,16 +309,6 @@ export default function ManagementPeople({
                       />
                     </td>
                   ))}
-                  <td>
-                    <button
-                      type="button"
-                      className="btn btn--sm btn--ghost"
-                      aria-label={`Remove ${def.noun.toLowerCase()} ${i + 1}`}
-                      onClick={() => onRemove(i)}
-                    >
-                      Remove
-                    </button>
-                  </td>
                 </tr>
               ))}
             </tbody>
@@ -300,6 +322,17 @@ export default function ManagementPeople({
         <button type="button" className="btn btn--sm" onClick={onAdd}>
           + Add {def.noun.toLowerCase()}
         </button>
+        {rows.length > 0 && (
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost partners__remove"
+            disabled={picked.size === 0}
+            title={picked.size ? undefined : `Tick the ${def.noun.toLowerCase()}s to remove`}
+            onClick={() => onRemove([...picked])}
+          >
+            Remove selected{picked.size ? ` (${picked.size})` : ''}
+          </button>
+        )}
       </div>
     </>
   );
