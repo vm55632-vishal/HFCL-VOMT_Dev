@@ -5475,3 +5475,56 @@ div.kyc__row {
   margin-bottom: 14px;
   border-bottom: 0;
 }
+
+/* ---------- Review step: the filled-in form pages, read-only ---------- */
+fieldset.formstep {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.rv2-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 26px 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--accent);
+}
+.rv2-bar h2 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--heading);
+}
+/* Read-only fields stay legible (not greyed out) and lose their dropdown / spinner chrome. */
+fieldset.formstep:disabled input,
+fieldset.formstep:disabled select,
+fieldset.formstep:disabled textarea {
+  color: var(--heading);
+  -webkit-text-fill-color: var(--heading);
+  background: var(--elevated);
+  border-color: var(--border-soft);
+  opacity: 1;
+  cursor: default;
+  appearance: none;
+  -webkit-appearance: none;
+  resize: none;
+}
+fieldset.formstep:disabled input[type='radio'],
+fieldset.formstep:disabled input[type='checkbox'] {
+  appearance: auto;
+  -webkit-appearance: auto;
+  accent-color: var(--accent);
+}
+fieldset.formstep:disabled ::placeholder {
+  color: transparent;
+}
+/* Nothing to act on while reviewing: no buttons, uploads or page navigation inside the pages. */
+fieldset.formstep:disabled button,
+fieldset.formstep:disabled .req__actions,
+fieldset.formstep:disabled .dz,
+fieldset.formstep:disabled input[type='file'],
+fieldset.formstep:disabled .row-actions {
+  display: none !important;
+}
