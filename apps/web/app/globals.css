@@ -5586,3 +5586,13 @@ fieldset.formstep:disabled .row-actions {
   cursor: not-allowed;
   opacity: 0.55;
 }
+
+/* Management structure: Add / Remove at the top right of the grid (Add in the corner) */
+.partners__bar {
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}

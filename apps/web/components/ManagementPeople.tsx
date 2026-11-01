@@ -259,6 +259,23 @@ export default function ManagementPeople({
 
   return (
     <>
+      {/* Add and Remove sit at the top right of the grid. */}
+      <div className="partners__bar">
+        <button type="button" className="btn btn--sm" onClick={onAdd}>
+          + Add {def.noun.toLowerCase()}
+        </button>
+        {rows.length > 0 && (
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost partners__remove"
+            disabled={picked.size === 0}
+            title={picked.size ? undefined : `Tick the ${def.noun.toLowerCase()}s to remove`}
+            onClick={() => onRemove([...picked])}
+          >
+            Remove selected{picked.size ? ` (${picked.size})` : ''}
+          </button>
+        )}
+      </div>
       {rows.length > 0 && (
         <div className="partners__scroll">
           <table className="partners__tbl">
@@ -318,22 +335,6 @@ export default function ManagementPeople({
       {rows.length === 0 && (
         <p className="muted">No {def.noun.toLowerCase()}s added yet. Add at least one.</p>
       )}
-      <div className="req__actions">
-        <button type="button" className="btn btn--sm" onClick={onAdd}>
-          + Add {def.noun.toLowerCase()}
-        </button>
-        {rows.length > 0 && (
-          <button
-            type="button"
-            className="btn btn--sm btn--ghost partners__remove"
-            disabled={picked.size === 0}
-            title={picked.size ? undefined : `Tick the ${def.noun.toLowerCase()}s to remove`}
-            onClick={() => onRemove([...picked])}
-          >
-            Remove selected{picked.size ? ` (${picked.size})` : ''}
-          </button>
-        )}
-      </div>
     </>
   );
 }
