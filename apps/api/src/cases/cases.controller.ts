@@ -240,7 +240,7 @@ export const createSchema = z
       errorMap: () => ({ message: 'Select the type of constitution.' }),
     }),
     contactName: z.string().optional(),
-    contactEmail: z.string().email().optional(),
+    contactEmail: z.string().trim().email('Enter a valid email address.').optional(),
     contactPhone: z.string().optional(),
     signatoryName: z.string().max(200).optional(),
     signatoryEmail: z.string().email('Enter a valid email address.').optional(),
@@ -302,6 +302,27 @@ export const createSchema = z
         path: ['ifsc'],
         message: 'IFSC must be four letters, a zero, then six characters (e.g. HDFC0001234).',
       });
+    }
+    // Authorised signatory and business SPOC: required, and the numbers and email well formed.
+    // A foreign vendor's signatory has no PAN and gives an international number.
+    const foreignVendor = categoryIsForeign(v.categoryKey);
+    const needed = [
+      ['signatoryName', "Enter the signatory's name."],
+      ...(foreignVendor ? [] : [['signatoryPan', "Enter the signatory's PAN."] as const]),
+      ['signatoryMobile', "Enter the signatory's contact number."],
+      ['signatoryEmail', "Enter the signatory's email."],
+      ['contactName', 'Enter the SPOC name.'],
+      ['contactEmail', 'Enter the SPOC email.'],
+      ['contactPhone', 'Enter the SPOC phone number.'],
+    ] as const;
+    for (const [k, message] of needed) {
+      if (!v[k]?.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [k], message });
+    }
+    if (v.contactPhone?.trim()) {
+      const spoc = validateContactNumber(v.contactPhone, foreignVendor);
+      if (!spoc.valid) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['contactPhone'], message: spoc.error! });
+      }
     }
     if (v.signatoryMobile) {
       const phone = validateContactNumber(v.signatoryMobile, categoryIsForeign(v.categoryKey));

@@ -638,6 +638,13 @@ function NewCaseInner() {
     f.signatoryEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.signatoryEmail.trim())
       ? 'Enter a valid email address.'
       : null;
+  const spocEmailErr =
+    f.contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.contactEmail.trim())
+      ? 'Enter a valid email address.'
+      : null;
+  const spocPhoneErr = f.contactPhone
+    ? (validateContactNumber(f.contactPhone, categoryIsForeign(f.categoryKey)).error ?? null)
+    : null;
   // Keep SPOC in sync with the authorised signatory while "same as" is ticked.
   useEffect(() => {
     if (!spocSame) return;
@@ -1292,8 +1299,8 @@ function NewCaseInner() {
       if (isForeign && !f.signAgreement) {
         return 'Answer whether to proceed with signing the vendor agreement.';
       }
-      if (sigPanErr || sigMobileErr || sigEmailErr) {
-        return 'Fix the highlighted signatory fields before continuing.';
+      if (sigPanErr || sigMobileErr || sigEmailErr || spocEmailErr || spocPhoneErr) {
+        return 'Fix the highlighted signatory and SPOC fields before continuing.';
       }
       if (!isecAnswered) return 'Answer all Information security questions before continuing.';
     }
@@ -1366,7 +1373,16 @@ function NewCaseInner() {
       setError('Complete Digi KYC before submitting the case.');
       return;
     }
-    if (panErr || gstErr || ifscErr || sigPanErr || sigMobileErr || sigEmailErr) {
+    if (
+      panErr ||
+      gstErr ||
+      ifscErr ||
+      sigPanErr ||
+      sigMobileErr ||
+      sigEmailErr ||
+      spocEmailErr ||
+      spocPhoneErr
+    ) {
       setError('Fix the highlighted PAN / GST / IFSC / signatory fields before submitting.');
       return;
     }
@@ -2436,6 +2452,7 @@ function NewCaseInner() {
                     <label>
                       {isForeign ? 'Name' : 'Name (as per Aadhaar)'}
                       <input
+                        required
                         value={f.signatoryName}
                         onChange={(e) => set('signatoryName', e.target.value)}
                         placeholder={isForeign ? 'Full name' : 'Full name as on Aadhaar'}
@@ -2445,6 +2462,7 @@ function NewCaseInner() {
                       <label>
                         PAN No.
                         <input
+                          required
                           value={f.signatoryPan}
                           onChange={(e) => set('signatoryPan', e.target.value.toUpperCase())}
                           placeholder="ABCDE1234F"
@@ -2457,6 +2475,7 @@ function NewCaseInner() {
                     <label>
                       {isForeign ? 'Contact No.' : 'Mobile No.'}
                       <input
+                        required
                         value={f.signatoryMobile}
                         onChange={(e) =>
                           set(
@@ -2477,6 +2496,7 @@ function NewCaseInner() {
                       Email ID
                       <input
                         type="email"
+                        required
                         value={f.signatoryEmail}
                         onChange={(e) => set('signatoryEmail', e.target.value)}
                         placeholder="name@company.com"
@@ -2504,27 +2524,50 @@ function NewCaseInner() {
                     <label>
                       SPOC name
                       <input
+                        required
                         value={f.contactName}
                         disabled={spocSame}
                         onChange={(e) => set('contactName', e.target.value)}
+                        placeholder="Full name"
                       />
                     </label>
                     <label>
                       SPOC email
                       <input
                         type="email"
+                        required
                         value={f.contactEmail}
                         disabled={spocSame}
                         onChange={(e) => set('contactEmail', e.target.value)}
+                        placeholder="name@company.com"
+                        className={spocEmailErr ? 'is-invalid' : ''}
                       />
+                      {spocEmailErr && !spocSame ? (
+                        <span className="field-err">{spocEmailErr}</span>
+                      ) : null}
                     </label>
                     <label>
                       SPOC phone
                       <input
+                        required
                         value={f.contactPhone}
                         disabled={spocSame}
-                        onChange={(e) => set('contactPhone', e.target.value)}
+                        onChange={(e) =>
+                          set(
+                            'contactPhone',
+                            isForeign
+                              ? e.target.value.replace(/[^\d+ -]/g, '').slice(0, 20)
+                              : e.target.value.replace(/\D/g, '').slice(0, 10),
+                          )
+                        }
+                        placeholder={isForeign ? '+44 20 7946 0958' : '9876543210'}
+                        inputMode="tel"
+                        maxLength={isForeign ? 20 : 10}
+                        className={spocPhoneErr ? 'is-invalid' : ''}
                       />
+                      {spocPhoneErr && !spocSame ? (
+                        <span className="field-err">{spocPhoneErr}</span>
+                      ) : null}
                     </label>
                   </div>
                 </section>

@@ -64,6 +64,13 @@ describe('management structure by type of constitution', () => {
     addressState: 'Delhi',
     addressCity: 'Delhi',
     addressPostalCode: '110001',
+    signatoryName: 'Ravi Kumar',
+    signatoryPan: 'ABCPK1234F',
+    signatoryMobile: '9876543210',
+    signatoryEmail: 'ravi@acme.example.com',
+    contactName: 'Asha Rao',
+    contactEmail: 'asha@acme.example.com',
+    contactPhone: '9876501234',
     references: [
       {
         contactName: 'A',
@@ -122,6 +129,37 @@ describe('management structure by type of constitution', () => {
     const huf = { ...base, constitution: 'huf' };
     expect(paths({ ...huf, partners: [karta] })).toEqual([]);
     expect(paths({ ...huf, partners: [karta, karta] })).toEqual(['partners']);
+  });
+  it('requires the signatory and SPOC details, well formed', () => {
+    const v = { ...base, constitution: 'charitable_trust', partners: [] };
+    expect(
+      paths({
+        ...v,
+        signatoryPan: undefined,
+        signatoryMobile: undefined,
+        contactEmail: undefined,
+        contactPhone: undefined,
+      }),
+    ).toEqual(['signatoryPan', 'signatoryMobile', 'contactEmail', 'contactPhone']);
+    expect(paths({ ...v, contactPhone: '12345' })).toEqual(['contactPhone']);
+    expect(paths({ ...v, contactEmail: 'nope' })).toEqual(['contactEmail']);
+  });
+  it('lets a foreign signatory go without a PAN, with international numbers', () => {
+    const v = {
+      ...base,
+      categoryKey: 'vendor_foreign_creditor',
+      constitution: 'other',
+      partners: [],
+      signatoryPan: '',
+      signatoryMobile: '+44 20 7946 0958',
+      contactPhone: '+1 415 555 0132',
+      natureOfService: 'Consulting',
+      signAgreement: 'yes',
+      bankHolderName: 'Globex GmbH',
+      bankAccount: 'DE89370400440532013000',
+      swiftCode: 'DEUTDEFF',
+    };
+    expect(paths(v)).toEqual([]);
   });
   it('asks for no people for other constitutions', () => {
     expect(paths({ ...base, constitution: 'charitable_trust', partners: [] })).toEqual([]);
