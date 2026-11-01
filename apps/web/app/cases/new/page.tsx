@@ -14,6 +14,7 @@ import {
   rcLimitsFromVehicles,
   categoryHasRcLimits,
   categoryIsForeign,
+  MANUAL_KYC_DOC_TYPE,
   RC_LIMIT_PER_VEHICLE,
   CONSTITUTIONS,
   CONSTITUTION_LABELS,
@@ -25,6 +26,7 @@ import {
   isConstitution,
 } from '@vop/shared';
 import KycPanel from '../../../components/KycPanel';
+import ManualKycDocs from '../../../components/ManualKycDocs';
 import ManagementPeople, {
   EMPTY_PERSON,
   type PersonRow,
@@ -270,6 +272,8 @@ const initial = {
   bankHolderName: '',
   // Foreign vendor: proceed with signing the vendor agreement ('' = unanswered, 'yes' | 'no').
   signAgreement: '',
+  // KYC route for a domestic vendor ('' = not chosen yet, 'digital' | 'manual').
+  kycMode: '',
   bankAccount: '',
   bankName: '',
   branch: '',
@@ -306,7 +310,7 @@ const STEPS = [
   { title: 'Team structure' },
   { title: 'Questionnaire' },
   { title: 'Management & references' },
-  { title: 'Digi KYC' },
+  { title: 'KYC' },
   { title: 'Review & submit' },
 ];
 /** The read-only review page: the proposer checks everything and acknowledges before submitting. */
@@ -465,6 +469,7 @@ function NewCaseInner() {
           swiftCode: str(c.swiftCode),
           bankHolderName: str(c.bankHolderName),
           signAgreement: str(c.signAgreement),
+          kycMode: str(c.kycMode),
           bankAccount: str(c.bankAccount),
           bankName: str(c.bankName),
           branch: str(c.branch),
@@ -1260,6 +1265,31 @@ function NewCaseInner() {
   // Digi KYC (last step) runs on the saved case: the draft, or the case being amended.
   const kycCaseId = editId || draftId;
   const [digiStatus, setDigiStatus] = useState<string | null>(null);
+  const [manualKycDocs, setManualKycDocs] = useState(0);
+  // KYC is done when Digi KYC passed, or (manual route) supporting documents are uploaded.
+  const kycDone =
+    kind === 'resubmit' ||
+    (f.kycMode === 'manual'
+      ? manualKycDocs > 0
+      : f.kycMode !== 'manual' && digiStatus === 'passed');
+  // On the review page, read the KYC state from the case (a draft may reopen straight on it, before
+  // the KYC page has loaded it).
+  useEffect(() => {
+    if (step !== REVIEW_STEP || !kycCaseId || isForeign) return;
+    if (f.kycMode === 'manual') {
+      void apiFetch<{ docType: string; status: string }[]>(`/cases/${kycCaseId}/documents`)
+        .then((d) =>
+          setManualKycDocs(
+            d.filter((x) => x.docType === MANUAL_KYC_DOC_TYPE && x.status === 'CLEAN').length,
+          ),
+        )
+        .catch(() => undefined);
+    } else {
+      void apiFetch<{ digi: { status: string } }>(`/cases/${kycCaseId}/kyc`)
+        .then((k) => setDigiStatus(k.digi.status))
+        .catch(() => undefined);
+    }
+  }, [step, kycCaseId, isForeign, f.kycMode]);
   useEffect(() => {
     if (!stepOrder.includes(step)) setStep(prevStep(REVIEW_STEP));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1298,8 +1328,12 @@ function NewCaseInner() {
           : 'Select the type of constitution.';
       }
     }
-    if (n === DIGI_STEP && kind !== 'resubmit' && digiStatus !== 'passed') {
-      return 'Complete Digi KYC before continuing.';
+    if (n === DIGI_STEP && !kycDone) {
+      return !f.kycMode
+        ? 'Choose how to complete KYC: Digi KYC or manual.'
+        : f.kycMode === 'manual'
+          ? 'Upload the KYC supporting documents before continuing.'
+          : 'Complete Digi KYC before continuing.';
     }
     if (n === 2) {
       if (isForeign && !f.signAgreement) {
@@ -1375,8 +1409,12 @@ function NewCaseInner() {
       setError('Tick the confirmation that the documents are uploaded and the details match them.');
       return;
     }
-    if (kind !== 'resubmit' && !isForeign && digiStatus !== 'passed') {
-      setError('Complete Digi KYC before submitting the case.');
+    if (!isForeign && !kycDone) {
+      setError(
+        f.kycMode === 'manual'
+          ? 'Upload the KYC supporting documents before submitting the case.'
+          : 'Complete Digi KYC before submitting the case.',
+      );
       return;
     }
     if (
@@ -1461,6 +1499,7 @@ function NewCaseInner() {
         'swiftCode',
         'bankHolderName',
         'signAgreement',
+        'kycMode',
         'bankAccount',
         'bankName',
         'branch',
@@ -1616,9 +1655,16 @@ function NewCaseInner() {
                 : []),
               ...(!isForeign
                 ? [
-                    digiStatus === 'passed' || kind === 'resubmit'
-                      ? { label: 'Digi KYC completed', tone: 'ok' as const }
-                      : { label: 'Digi KYC pending', tone: 'warn' as const },
+                    f.kycMode === 'manual'
+                      ? manualKycDocs > 0
+                        ? {
+                            label: `Manual KYC · ${manualKycDocs} document${manualKycDocs === 1 ? '' : 's'}`,
+                            tone: 'ok' as const,
+                          }
+                        : { label: 'Manual KYC · no documents', tone: 'warn' as const }
+                      : digiStatus === 'passed' || kind === 'resubmit'
+                        ? { label: 'Digi KYC completed', tone: 'ok' as const }
+                        : { label: 'Digi KYC pending', tone: 'warn' as const },
                   ]
                 : []),
               INFOSEC_QUESTIONS.some(
@@ -2907,32 +2953,87 @@ function NewCaseInner() {
           {unlocked && step === 4 && (
             <>
               <div className="dk-step-head">
-                <h2>Digi KYC</h2>
-                <p className="muted">Submit the case once the vendor has completed Digi KYC.</p>
+                <h2>KYC</h2>
+                <p className="muted">Choose how to complete KYC for the authorised signatory.</p>
               </div>
-              {kycCaseId ? (
-                <KycPanel
-                  caseId={kycCaseId}
-                  embedded
-                  onDigiStatus={setDigiStatus}
-                  beforeInitiate={
-                    kind === 'resubmit'
-                      ? undefined
-                      : async () => {
-                          await flushDraft();
-                        }
-                  }
-                />
-              ) : (
-                <p className="muted">{draftError ?? 'Saving the draft…'}</p>
+              <section className="card">
+                <div className="qlist">
+                  <div className="qrow">
+                    <span className="qrow__label">
+                      Would you like to complete KYC digitally (Digi KYC) or through the manual KYC
+                      process?
+                    </span>
+                    <div className="qrow__opts">
+                      <label className="radio">
+                        <input
+                          type="radio"
+                          name="kycMode"
+                          checked={f.kycMode === 'digital'}
+                          onChange={() => set('kycMode', 'digital')}
+                        />
+                        Digi KYC
+                      </label>
+                      <label className="radio">
+                        <input
+                          type="radio"
+                          name="kycMode"
+                          checked={f.kycMode === 'manual'}
+                          onChange={() => set('kycMode', 'manual')}
+                        />
+                        Manual KYC
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </section>
+              {f.kycMode === 'manual' && (
+                <section className="card">
+                  <h2>KYC supporting documents</h2>
+                  <p className="section-intro">
+                    Upload the signatory&apos;s KYC documents (for example PAN, Aadhaar or passport
+                    copy). At least one document is needed to continue.
+                  </p>
+                  {kycCaseId ? (
+                    <ManualKycDocs
+                      caseId={kycCaseId}
+                      onCount={setManualKycDocs}
+                      beforeUpload={
+                        kind === 'resubmit'
+                          ? undefined
+                          : async () => {
+                              await flushDraft();
+                            }
+                      }
+                    />
+                  ) : (
+                    <p className="muted">{draftError ?? 'Saving the draft…'}</p>
+                  )}
+                </section>
               )}
+              {f.kycMode === 'digital' &&
+                (kycCaseId ? (
+                  <KycPanel
+                    caseId={kycCaseId}
+                    embedded
+                    onDigiStatus={setDigiStatus}
+                    beforeInitiate={
+                      kind === 'resubmit'
+                        ? undefined
+                        : async () => {
+                            await flushDraft();
+                          }
+                    }
+                  />
+                ) : (
+                  <p className="muted">{draftError ?? 'Saving the draft…'}</p>
+                ))}
 
               <div className="req__actions">
                 <button className="btn btn--ghost" type="button" onClick={() => goTo(3)}>
                   Back
                 </button>
-                {/* The review page follows once the vendor has completed Digi KYC. */}
-                {(digiStatus === 'passed' || kind === 'resubmit') && (
+                {/* The review page follows once KYC is done (Digi KYC passed, or documents uploaded). */}
+                {kycDone && (
                   <button className="btn" type="button" onClick={() => goTo(REVIEW_STEP)}>
                     Next
                   </button>

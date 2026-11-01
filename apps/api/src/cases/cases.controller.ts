@@ -158,6 +158,7 @@ const draftSchema = z
     swiftCode: optStr(11),
     bankHolderName: optStr(200),
     signAgreement: optStr(3),
+    kycMode: optStr(10),
     bankAccount: optStr(30),
     bankName: optStr(200),
     branch: optStr(200),
@@ -261,6 +262,8 @@ export const createSchema = z
     swiftCode: z.string().trim().optional(),
     bankHolderName: z.string().trim().max(200).optional(),
     signAgreement: z.enum(['yes', 'no']).optional(),
+    /** KYC route for a domestic vendor; absent means digital (Digi KYC). */
+    kycMode: z.enum(['digital', 'manual']).optional(),
     bankAccount: z.string().optional(),
     bankName: z.string().optional(),
     branch: z.string().optional(),

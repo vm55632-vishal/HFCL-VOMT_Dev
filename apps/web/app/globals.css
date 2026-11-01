@@ -5604,3 +5604,38 @@ fieldset.formstep:disabled .row-actions {
 fieldset.formstep:disabled .grid-pick {
   display: none;
 }
+
+/* Manual KYC: supporting documents */
+.mkyc {
+  display: grid;
+  gap: 12px;
+}
+.mkyc__list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mkyc__list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  font-size: 14px;
+  background: var(--elevated);
+  border-radius: var(--radius-sm);
+}
+.mkyc__icon {
+  display: inline-flex;
+  color: var(--accent);
+}
+.mkyc__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--heading);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

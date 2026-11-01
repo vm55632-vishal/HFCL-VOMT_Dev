@@ -56,6 +56,7 @@ const DOC_TYPE_LABELS: Record<string, string> = {
   related_party_declaration: 'Related-party declaration',
   fcu_dd_report: 'FCU due-diligence report',
   karta_photo: 'Photograph of the Karta',
+  kyc_document: 'KYC supporting document',
   other: 'Other',
 };
 
@@ -65,6 +66,9 @@ export function docTypeLabel(docType: string): string {
   const s = docType.replace(/_/g, ' ');
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+/** Document type of the supporting documents uploaded for the manual KYC route. */
+export const MANUAL_KYC_DOC_TYPE = 'kyc_document';
 
 /** Longest comment kept with an uploaded document. */
 export const DOCUMENT_COMMENT_MAX = 500;

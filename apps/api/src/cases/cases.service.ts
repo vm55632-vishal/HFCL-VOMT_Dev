@@ -19,6 +19,7 @@ import {
   rcLimitsFromVehicles,
   categoryHasRcLimits,
   categoryIsForeign,
+  MANUAL_KYC_DOC_TYPE,
   newId,
   PERMISSIONS,
   activeReviewStages,
@@ -282,6 +283,8 @@ export interface CaseCreateInput {
   bankHolderName?: string;
   /** Foreign vendor: proceed with signing the vendor agreement. */
   signAgreement?: 'yes' | 'no' | string;
+  /** KYC route: digital (Digi KYC) or manual (supporting documents). */
+  kycMode?: 'digital' | 'manual' | string;
   bankAccount?: string;
   bankName?: string;
   branch?: string;
@@ -501,6 +504,7 @@ export class CasesService {
       bankHolderName: input.bankHolderName?.trim() || null,
       signAgreement:
         input.signAgreement === 'yes' || input.signAgreement === 'no' ? input.signAgreement : null,
+      kycMode: input.kycMode === 'manual' || input.kycMode === 'digital' ? input.kycMode : null,
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
       bankAccountEnc: input.bankAccount
@@ -971,6 +975,18 @@ export class CasesService {
         flags.push({ field: 'phone', ref, legalName: r.legalName });
     }
     return flags;
+  }
+
+  /** Manual KYC route: at least one supporting document, scanned clean, is on the case. */
+  private async assertManualKycDocs(caseId: string) {
+    const docs = await this.prisma.document.count({
+      where: { caseId, docType: MANUAL_KYC_DOC_TYPE, status: 'CLEAN' },
+    });
+    if (!docs) {
+      throw new BadRequestException(
+        'Upload the KYC supporting documents before submitting the case.',
+      );
+    }
   }
 
   /** A new case is submitted only once the vendor has completed Digi KYC. */
@@ -1741,6 +1757,7 @@ export class CasesService {
       bankHolderName: t(input.bankHolderName),
       signAgreement:
         input.signAgreement === 'yes' || input.signAgreement === 'no' ? input.signAgreement : null,
+      kycMode: input.kycMode === 'manual' || input.kycMode === 'digital' ? input.kycMode : null,
       bankName: t(input.bankName),
       branch: t(input.branch),
       businessUnit: t(input.businessUnit),
@@ -1968,7 +1985,10 @@ export class CasesService {
     // Decide which stages to (re)open. A fresh draft opens the whole active set; otherwise only the
     // stages that were sent back, plus any newly-active stage with no row yet (e.g. InfoSec toggled on).
     const isDraft = c.stage === 'draft';
-    if (isDraft && !foreign) await this.assertDigiKycDone(id);
+    if (isDraft && !foreign) {
+      if (input.kycMode === 'manual') await this.assertManualKycDocs(id);
+      else await this.assertDigiKycDone(id);
+    }
     const reopen: ReviewStage[] = [];
     // An approval level that sent the case back; on resubmit the case returns straight to it.
     let returnToLevel: ApprovalLevel | undefined;
@@ -2054,6 +2074,7 @@ export class CasesService {
       bankHolderName: input.bankHolderName?.trim() || null,
       signAgreement:
         input.signAgreement === 'yes' || input.signAgreement === 'no' ? input.signAgreement : null,
+      kycMode: input.kycMode === 'manual' || input.kycMode === 'digital' ? input.kycMode : null,
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
       businessUnit: input.businessUnit ?? null,

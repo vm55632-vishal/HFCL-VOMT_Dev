@@ -625,6 +625,8 @@ model CaseGeneral {
   bankHolderName  String? @map("bank_holder_name")
   /// Foreign vendor: proceed with signing the vendor agreement? ("yes" / "no"; null when not asked)
   signAgreement   String? @map("sign_agreement")
+  /// KYC route: "digital" (Digi KYC) or "manual" (supporting documents); null means digital
+  kycMode         String? @map("kyc_mode")
   bankName        String? @map("bank_name")
   branch          String? @map("branch")
   bankAccountEnc  String? @map("bank_account_enc")
