@@ -3,13 +3,27 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { vendorDisplayName } from '@vop/shared';
-import { apiFetch, ApiError, API_BASE } from '../../../lib/api';
+import { DRAFT_AGREEMENT_DOC_TYPE, vendorDisplayName } from '@vop/shared';
+import { apiFetch, apiUpload, ApiError, API_BASE } from '../../../lib/api';
 import { SkeletonLines } from '../../../components/Skeleton';
 import ParallelReview from '../../../components/ParallelReview';
 import VendorDetailsModal from '../../../components/VendorDetailsModal';
 import CaseFiles, { type CaseFile } from '../../../components/CaseFiles';
+import FcuAutomatedChecks from '../../../components/FcuAutomatedChecks';
+import FcuFindings, {
+  emptyFcuForm,
+  fcuPayload as buildFcuPayload,
+  fcuProgress,
+  type FcuForm,
+  type FcuPayload,
+  type FcuReview,
+} from '../../../components/FcuFindings';
+import DocLink from '../../../components/DocLink';
+import DraftAgreementTask from '../../../components/DraftAgreementTask';
+import AgreementExecution, { type AgreementView } from '../../../components/AgreementExecution';
+import CaseAuditTrail from '../../../components/CaseAuditTrail';
 import DecisionDialog from '../../../components/DecisionDialog';
+import { DeleteFileDialog } from '../../../components/ConfirmDialog';
 import {
   Card,
   Field,
@@ -46,6 +60,7 @@ interface CaseDetail {
   id: string;
   ref: string;
   createdById: string;
+  onBehalfOfId?: string | null;
   legalName: string;
   tradeName: string | null;
   constitution?: string | null;
@@ -62,6 +77,14 @@ interface CaseDetail {
   isecAccessPii: boolean;
   riskScore: number;
   categoryKey: string;
+  /** The vendor sub-category's display name (null when the case has none). */
+  subCategoryName?: string | null;
+  /** KYC route the proposer chose: 'digital' (Digi KYC) or 'manual' (documents). */
+  kycMode?: string | null;
+  /** Questionnaire: sign the vendor agreement (yes / no; asked of foreign vendors only). */
+  signAgreement?: string | null;
+  /** Questionnaire: how the agreement will be signed (digital / manual). */
+  agreementMode?: string | null;
   vendorCode: string | null;
   vendorStatus: string;
   pan: string | null;
@@ -79,12 +102,6 @@ interface CaseDetail {
   reviewStages?: string[];
   /** Approval levels (l1/l2/l3) the case runs after its reviews, in order. */
   approvalLevels?: string[];
-}
-interface FcuPayload {
-  residentialAddressCheck: boolean;
-  officeAddressCheck: boolean;
-  overallFinding: 'positive' | 'negative';
-  comment?: string;
 }
 interface StageRow {
   status: string;
@@ -129,14 +146,23 @@ export default function CaseDetail() {
   const [perms, setPerms] = useState<string[]>([]);
   const [roles, setRoles] = useState<string[]>([]);
   const [meId, setMeId] = useState<string>('');
-  const [agreement, setAgreement] = useState('');
+  // Legal's review of the agreement: fine, or needs correction (then a comment is required).
+  const [legalReview, setLegalReview] = useState<'' | 'ok' | 'correction'>('');
+  const [legalNote, setLegalNote] = useState('');
+  const [legalTried, setLegalTried] = useState(false);
+  const [legalBusy, setLegalBusy] = useState(false);
   // "View full details" popup + the FCU findings form.
   const [showDetails, setShowDetails] = useState(false);
-  const [fcuResidential, setFcuResidential] = useState<'' | 'yes' | 'no'>('');
-  const [fcuOffice, setFcuOffice] = useState<'' | 'yes' | 'no'>('');
-  const [fcuFinding, setFcuFinding] = useState<'' | 'positive' | 'negative'>('');
-  const [fcuComment, setFcuComment] = useState('');
+  const [fcuForm, setFcuForm] = useState<FcuForm>(emptyFcuForm);
+  const [fcuReview, setFcuReview] = useState<FcuReview | null>(null);
+  const [meName, setMeName] = useState('');
+  // The vendor agreement after Legal approves (SAP confirmation waits until it is signed).
+  const [agreementState, setAgreementState] = useState<AgreementView | null>(null);
+  const agreementReady =
+    !agreementState || agreementState.status === null || agreementState.status === 'signed';
   const [uploading, setUploading] = useState(false);
+  // The file waiting for the delete confirmation.
+  const [deleting, setDeleting] = useState<Doc | null>(null);
   // Set when the reviewer tries to approve with items missing, so each one is flagged in place.
   const [fcuTried, setFcuTried] = useState(false);
   const [tab, setTab] = useState<CaseTab>('overview');
@@ -155,14 +181,15 @@ export default function CaseDetail() {
       const [caseRes, docsRes, me] = await Promise.all([
         apiFetch<CaseDetail>(`/cases/${id}`),
         apiFetch<Doc[]>(`/cases/${id}/documents`).catch(() => [] as Doc[]),
-        apiFetch<{ id: string; permissions: string[]; roles: string[] }>('/auth/me').catch(
-          () => null,
-        ),
+        apiFetch<{ id: string; name: string; permissions: string[]; roles: string[] }>(
+          '/auth/me',
+        ).catch(() => null),
       ]);
       if (me) {
         setPerms(me.permissions);
         setRoles(me.roles ?? []);
         setMeId(me.id);
+        setMeName(me.name ?? '');
       }
       setDocs(docsRes);
       setC(caseRes);
@@ -171,26 +198,46 @@ export default function CaseDetail() {
     }
   }, [id]);
 
-  async function uploadDoc(file: File, type: string, source: string) {
+  /** Upload one or more files, one after another (each is checked and malware-scanned). */
+  async function uploadDoc(files: File[], type: string, source: string) {
     setMsg(null);
     setUploading(true);
-    const form = new FormData();
-    form.append('file', file);
-    form.append('docType', type);
-    form.append('source', source);
-    const res = await fetch(`${API_BASE}/cases/${id}/documents`, {
-      method: 'POST',
-      credentials: 'include',
-      body: form,
-    });
-    if (!res.ok) {
-      const b = (await res.json().catch(() => ({}))) as { error?: string };
-      setMsg(b.error ?? `Upload failed (${res.status})`);
-    } else {
-      setMsg('Document uploaded (scanned clean).');
+    let done = 0;
+    const failed: string[] = [];
+    for (const file of files) {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('docType', type);
+      form.append('source', source);
+      try {
+        // apiUpload sends the sign-in token and the company header, like every other API call.
+        await apiUpload(`/cases/${id}/documents`, form);
+        done++;
+      } catch (err) {
+        failed.push(`${file.name}: ${err instanceof ApiError ? err.message : 'upload failed'}`);
+      }
     }
+    setMsg(
+      failed.length
+        ? `${done ? `${done} uploaded. ` : ''}Not uploaded: ${failed.join('; ')}`
+        : `${done === 1 ? 'Document' : `${done} documents`} uploaded (scanned clean).`,
+    );
     setUploading(false);
     await load();
+  }
+  /** Delete a file this user uploaded (the server re-checks; the removal is audited). */
+  async function removeDoc(doc: Doc): Promise<string | null> {
+    try {
+      await apiFetch(`/cases/${id}/documents/remove`, {
+        method: 'POST',
+        body: JSON.stringify({ ids: [doc.id] }),
+      });
+    } catch (err) {
+      return err instanceof ApiError ? err.message : 'Could not delete the file.';
+    }
+    await load();
+    setDeleting(null);
+    return null;
   }
   useEffect(() => {
     void load();
@@ -237,7 +284,8 @@ export default function CaseDetail() {
         method: 'POST',
         body: JSON.stringify({ decision, ...opts }),
       });
-      await load();
+      // Done with this case: back to the reviewer's queue, which says what just happened.
+      router.push(`/stages/${stage}?done=${encodeURIComponent(c?.ref ?? '')}&decision=${decision}`);
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : 'Action failed.';
@@ -252,10 +300,39 @@ export default function CaseDetail() {
         method: 'POST',
         body: JSON.stringify({ decision, note }),
       });
-      await load();
+      router.push(`/stages/sap?done=${encodeURIComponent(c?.ref ?? '')}&decision=${decision}`);
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : 'Action failed.';
+    }
+  }
+  /** Legal: approve (comment optional), or send the agreement back for correction (comment required). */
+  async function legalSubmit() {
+    setLegalTried(true);
+    if (!legalReview) {
+      setMsg('Answer whether the agreement needs any correction.');
+      return;
+    }
+    const note = legalNote.trim();
+    if (legalReview === 'correction' && !note) {
+      setMsg('Add a comment saying what needs correcting.');
+      return;
+    }
+    setLegalBusy(true);
+    try {
+      if (legalReview === 'ok') {
+        setMsg(await stageDecision('legal', 'approve', { note: note || undefined }));
+        return;
+      }
+      await apiFetch(`/cases/${id}/legal/correction`, {
+        method: 'POST',
+        body: JSON.stringify({ note }),
+      });
+      router.push(`/stages/legal?done=${encodeURIComponent(c?.ref ?? '')}&decision=sendback`);
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Action failed.');
+    } finally {
+      setLegalBusy(false);
     }
   }
   /** Run an approve (no dialog): a failure goes to the page alert, success clears it. */
@@ -336,6 +413,9 @@ export default function CaseDetail() {
       onClose={() => setShowDetails(false)}
     />
   );
+  // Reviewers see the sub-category's name, not the internal category id.
+  const categoryText =
+    c.subCategoryName || c.categoryKey.replace(/_/g, ' ').replace(/^./, (x) => x.toUpperCase());
   const vendorCard = (
     <>
       <Card
@@ -344,7 +424,8 @@ export default function CaseDetail() {
         icon="building"
         aside={
           <div className="req__actions">
-            {roles.includes('fcu') && (
+            {/* At the FCU stage the checks are shown read-only below; nothing is re-run from there. */}
+            {roles.includes('fcu') && myStage !== 'fcu' && (
               <Link className="btn btn--sm btn--ghost" href={`/cases/${c.id}/kyc`}>
                 Digi KYC & risk checks
               </Link>
@@ -362,9 +443,9 @@ export default function CaseDetail() {
         <Field label="Legal name" value={c.legalName} />
         <Field label="Trade name" value={c.tradeName} />
         <Field label="Business address" value={c.businessAddress} wide />
-        <Field label="GSTIN" value={c.gstin} mono />
+        <Field label="GSTIN" value={c.gstin || 'No GST registration'} mono={!!c.gstin} />
         <Field label="Contact" value={c.contactEmail} />
-        <Field label="Category" value={c.categoryKey} />
+        <Field label="Vendor sub-category" value={categoryText} />
       </Card>
       {vendorModal}
     </>
@@ -381,7 +462,6 @@ export default function CaseDetail() {
         <div className="vdm__meta">
           <code>{c.ref}</code>
           {pill}
-          <span className={`pill tier--${c.tier}`}>{c.tier} risk</span>
         </div>
       </div>
       {actions}
@@ -398,24 +478,14 @@ export default function CaseDetail() {
     </div>
   ) : null;
 
-  // FCU: the findings form is complete once both checks, the overall finding and the report are in.
-  const fcuReports = docs.filter((d) => d.docType === 'fcu_dd_report' && d.status === 'CLEAN');
-  const fcuPayload = (): FcuPayload | null =>
-    fcuResidential && fcuOffice && fcuFinding
-      ? {
-          residentialAddressCheck: fcuResidential === 'yes',
-          officeAddressCheck: fcuOffice === 'yes',
-          overallFinding: fcuFinding,
-          comment: fcuComment.trim() || undefined,
-        }
-      : null;
-  const fcuDone =
-    [fcuResidential, fcuOffice, fcuFinding].filter(Boolean).length +
-    (fcuReports.length > 0 ? 1 : 0);
+  // FCU: the findings form is complete once the set-up, the address checks (with proofs, or the
+  // FCU vendor's answers), the overall finding and the report are in.
+  const fcuPayload = (): FcuPayload | null => buildFcuPayload(fcuForm, fcuReview, docs);
+  const fcuReady = fcuProgress(fcuForm, fcuReview, docs).items.report;
   function approveFcu() {
     setFcuTried(true); // highlight whatever is still missing, right next to the field
     const payload = fcuPayload();
-    if (!payload || fcuReports.length === 0) {
+    if (!payload || !fcuReady) {
       setMsg('Complete the highlighted items before approving.');
       return;
     }
@@ -440,6 +510,13 @@ export default function CaseDetail() {
     }
     return error;
   }
+  const deleteDialog = deleting ? (
+    <DeleteFileDialog
+      filename={deleting.filename}
+      onCancel={() => setDeleting(null)}
+      onConfirm={() => removeDoc(deleting)}
+    />
+  ) : null;
   const decisionDialog = dialog ? (
     <DecisionDialog
       kind={dialog.kind}
@@ -473,17 +550,18 @@ export default function CaseDetail() {
           <div className="rv-actions">
             <button
               className="btn"
+              disabled={legalBusy}
               onClick={() =>
                 myStage === 'fcu'
                   ? approveFcu()
-                  : void approve(() =>
-                      stageDecision(myStage, 'approve', {
-                        agreement: myStage === 'legal' ? agreement : undefined,
-                      }),
-                    )
+                  : myStage === 'legal'
+                    ? void legalSubmit()
+                    : void approve(() => stageDecision(myStage, 'approve'))
               }
             >
-              Approve
+              {myStage === 'legal' && legalReview === 'correction'
+                ? 'Send back for correction'
+                : 'Approve'}
             </button>
             <button
               className="btn btn--ghost"
@@ -532,8 +610,7 @@ export default function CaseDetail() {
                   </span>
                   FCU DD automated check
                 </h3>
-                {/* Intentionally empty for now — automated check fields will be mapped here later. */}
-                <div className="rv-empty">Automated check results will appear here.</div>
+                <FcuAutomatedChecks caseId={c.id} kycMode={c.kycMode} docs={docs} />
               </section>
 
               <section id="vd-findings" className="vdm__card rv-card--form">
@@ -543,116 +620,19 @@ export default function CaseDetail() {
                   </span>
                   Overall findings
                 </h3>
-                <p className="rv-lead">
-                  Record what you verified. Everything except the comment is required to approve.
-                </p>
-                <Meter done={fcuDone} total={4} />
-
-                <Question
-                  title="Residential address check conducted?"
-                  done={!!fcuResidential}
-                  invalid={fcuTried && !fcuResidential}
-                >
-                  <Segmented
-                    name="fcu-residential"
-                    label="Residential address check conducted"
-                    value={fcuResidential}
-                    onChange={setFcuResidential}
-                    options={[
-                      { value: 'yes', label: 'Yes', tone: 'ok' },
-                      { value: 'no', label: 'No', tone: 'warn' },
-                    ]}
-                  />
-                </Question>
-                <Question
-                  title="Office address check conducted?"
-                  done={!!fcuOffice}
-                  invalid={fcuTried && !fcuOffice}
-                >
-                  <Segmented
-                    name="fcu-office"
-                    label="Office address check conducted"
-                    value={fcuOffice}
-                    onChange={setFcuOffice}
-                    options={[
-                      { value: 'yes', label: 'Yes', tone: 'ok' },
-                      { value: 'no', label: 'No', tone: 'warn' },
-                    ]}
-                  />
-                </Question>
-                <Question
-                  title="Overall finding"
-                  hint="Your overall conclusion from the due diligence"
-                  done={!!fcuFinding}
-                  invalid={fcuTried && !fcuFinding}
-                >
-                  <Segmented
-                    name="fcu-finding"
-                    label="Overall finding"
-                    value={fcuFinding}
-                    onChange={setFcuFinding}
-                    options={[
-                      { value: 'positive', label: 'Positive', tone: 'ok' },
-                      { value: 'negative', label: 'Negative', tone: 'bad' },
-                    ]}
-                  />
-                </Question>
-
-                <div className="rv-sub">
-                  <h4>Final FCU due-diligence report</h4>
-                  <span className="rv-tag rv-tag--req">Required</span>
-                </div>
-                <Dropzone
-                  accept=".pdf,.jpg,.jpeg,.png"
-                  busy={uploading}
-                  invalid={fcuTried && fcuReports.length === 0}
-                  hint="PDF, JPG or PNG · checked by content and scanned for malware"
-                  onFile={(file) => void uploadDoc(file, 'fcu_dd_report', 'fcu_review')}
+                <FcuFindings
+                  caseId={c.id}
+                  meName={meName}
+                  docs={docs}
+                  form={fcuForm}
+                  onChange={(patch) => setFcuForm((f) => ({ ...f, ...patch }))}
+                  review={fcuReview}
+                  onReview={setFcuReview}
+                  tried={fcuTried}
+                  uploading={uploading}
+                  onUpload={(files, type) => void uploadDoc(files, type, 'fcu_review')}
+                  onRemove={setDeleting}
                 />
-                {fcuTried && fcuReports.length === 0 && (
-                  <p className="fcu-q__err" role="alert" style={{ marginTop: 8 }}>
-                    Required — upload the final report to approve.
-                  </p>
-                )}
-                {fcuReports.length > 0 && (
-                  <ul className="fcu-files">
-                    {fcuReports.map((d) => (
-                      <li key={d.id} className="fcu-file">
-                        <span className="fcu-file__ico">
-                          <Icon name="doc" size={18} />
-                        </span>
-                        <div className="fcu-file__main">
-                          <div className="fcu-file__name">{d.filename}</div>
-                          <div className="fcu-file__meta">
-                            Version {d.version} · {formatBytes(d.sizeBytes)}
-                          </div>
-                        </div>
-                        <span className="pill pill--ok">Uploaded</span>
-                        <a
-                          className="btn btn--sm btn--ghost"
-                          href={`${API_BASE}/cases/${id}/documents/${d.id}/download`}
-                        >
-                          Download
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                <div className="rv-sub">
-                  <h4>Comment</h4>
-                  <span className="rv-tag">Optional</span>
-                </div>
-                <textarea
-                  className="rv-text"
-                  aria-label="Comment"
-                  value={fcuComment}
-                  onChange={(e) => setFcuComment(e.target.value)}
-                  placeholder="Anything the next reviewers should know…"
-                  rows={4}
-                  maxLength={4000}
-                />
-                <div className="rv-count">{fcuComment.length} / 4000</div>
               </section>
             </>
           )}
@@ -663,23 +643,140 @@ export default function CaseDetail() {
                 <span className="vdm__ico">
                   <Icon name="doc" size={16} />
                 </span>
-                Draft the agreement
+                Agreement
               </h3>
-              <p className="rv-lead">
-                Draft the vendor agreement text below. It is saved with your approval.
-              </p>
-              <textarea
-                className="rv-text"
-                aria-label="Agreement text"
-                value={agreement}
-                onChange={(e) => setAgreement(e.target.value)}
-                placeholder="Agreement clauses, terms, special conditions…"
-                rows={10}
-              />
+              {c.signAgreement && (
+                <ReadOnlyChoice
+                  name="ro-signAgreement"
+                  question="Do you want to proceed with signing the vendor agreement?"
+                  value={c.signAgreement}
+                  options={[
+                    ['yes', 'Yes'],
+                    ['no', 'No'],
+                  ]}
+                />
+              )}
+              {c.signAgreement !== 'no' && (
+                <ReadOnlyChoice
+                  name="ro-agreementMode"
+                  question="How will the vendor agreement be signed?"
+                  value={c.agreementMode}
+                  options={[
+                    ['digital', 'Digitally (e-sign)'],
+                    ['manual', 'Manually (physical signature)'],
+                  ]}
+                />
+              )}
+              {c.agreementMode === 'manual' && (
+                <div className="qrow qrow--readonly">
+                  <span className="qrow__label">Draft agreement</span>
+                  <div className="fv-docs">
+                    {docs
+                      .filter((d) => d.docType === DRAFT_AGREEMENT_DOC_TYPE)
+                      .map((d) => (
+                        <DocLink
+                          key={d.id}
+                          className="fv-doc"
+                          href={`${API_BASE}/cases/${c.id}/documents/${d.id}/download`}
+                          filename={d.filename}
+                          title={`Open ${d.filename}`}
+                        >
+                          <Icon name="doc" size={14} />
+                          <span className="fv-doc__name">{d.filename}</span>
+                        </DocLink>
+                      ))}
+                    {!docs.some((d) => d.docType === DRAFT_AGREEMENT_DOC_TYPE) && (
+                      <span className="muted">Not uploaded</span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {myStage === 'legal' && (
+            <section className="vdm__card rv-card--form">
+              <h3 className="vdm__cardtitle">
+                <span className="vdm__ico">
+                  <Icon name="check" size={16} />
+                </span>
+                Agreement review
+              </h3>
+              <div
+                className="qrow"
+                role="radiogroup"
+                aria-label="Does the agreement need correction?"
+              >
+                <span className="qrow__label">
+                  Have you reviewed the agreement? Does it need any correction?
+                </span>
+                <div className="qrow__opts">
+                  <label className="radio">
+                    <input
+                      type="radio"
+                      name="legalReview"
+                      checked={legalReview === 'ok'}
+                      onChange={() => setLegalReview('ok')}
+                    />
+                    No, it&apos;s fine
+                  </label>
+                  <label className="radio">
+                    <input
+                      type="radio"
+                      name="legalReview"
+                      checked={legalReview === 'correction'}
+                      onChange={() => setLegalReview('correction')}
+                    />
+                    Yes, needs correction
+                  </label>
+                </div>
+              </div>
+              {legalTried && !legalReview && <p className="field-err">Choose one.</p>}
+              {legalReview && (
+                <label className="lgr-note">
+                  <span>
+                    {legalReview === 'correction' ? 'What needs correcting?' : 'Comment'}
+                    {legalReview === 'ok' && <span className="muted"> (optional)</span>}
+                  </span>
+                  <textarea
+                    className="rv-text"
+                    value={legalNote}
+                    maxLength={2000}
+                    rows={4}
+                    aria-invalid={legalTried && legalReview === 'correction' && !legalNote.trim()}
+                    placeholder={
+                      legalReview === 'correction'
+                        ? 'Clauses to change, missing terms, wrong details…'
+                        : 'Anything the team should know (optional)'
+                    }
+                    onChange={(e) => setLegalNote(e.target.value)}
+                  />
+                  {legalTried && legalReview === 'correction' && !legalNote.trim() && (
+                    <span className="field-err">A comment is required.</span>
+                  )}
+                </label>
+              )}
+              {legalReview && (
+                <div className="lgr-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={legalBusy}
+                    onClick={() => void legalSubmit()}
+                  >
+                    {legalBusy
+                      ? 'Saving…'
+                      : legalReview === 'correction'
+                        ? 'Send back to proposer'
+                        : 'Approve'}
+                  </button>
+                </div>
+              )}
             </section>
           )}
         </div>
         {decisionDialog}
+        {deleteDialog}
       </main>
     );
   }
@@ -704,7 +801,7 @@ export default function CaseDetail() {
           </span>,
           c.stage === 'sap' ? (
             <div className="rv-actions">
-              <button className="btn" disabled={!allDone} onClick={confirmSap}>
+              <button className="btn" disabled={!allDone || !agreementReady} onClick={confirmSap}>
                 Confirm &amp; activate
               </button>
               <button
@@ -726,9 +823,17 @@ export default function CaseDetail() {
             reviewStages={active}
             caseStage={c.stage}
             approvalLevels={approvalLevels}
-            canConfirmSap
+            canConfirmSap={agreementReady}
             onConfirmSap={confirmSap}
           />
+
+          {!agreementReady && c.stage === 'sap' && (
+            <div className="rv-alert rv-alert--warn" role="status">
+              <Icon name="clock" size={18} />
+              <span>SAP confirmation opens once the vendor agreement is signed.</span>
+            </div>
+          )}
+          <AgreementExecution caseId={c.id} onState={setAgreementState} />
 
           {fcuData?.overallFinding && (
             <Card title="FCU findings" icon="search">
@@ -762,6 +867,7 @@ export default function CaseDetail() {
           )}
         </div>
         {decisionDialog}
+        {deleteDialog}
       </main>
     );
   }
@@ -780,7 +886,9 @@ export default function CaseDetail() {
       : c.onHold
         ? ['resume']
         : ['advance', 'return', 'reject', 'hold'];
-  const isOwner = meId !== '' && meId === c.createdById;
+  const isOwner = meId !== '' && (meId === c.createdById || meId === c.onBehalfOfId);
+  // Agreement signed manually: Legal waits for the proposer to send the draft agreement.
+  const draftAgreementDue = c.stage === 'review' && c.stages?.legal?.status === 'awaiting_draft';
   // Stages that a reviewer sent back to the proposer (they need to edit & resubmit those).
   const sentBackStages = [...reviewStages, ...approvalLevels].filter(
     (s) => c.stages?.[s]?.status === 'sent_back',
@@ -800,7 +908,7 @@ export default function CaseDetail() {
         <div>
           <h1>{vendorName}</h1>
           <p className="lead">
-            <code>{c.ref}</code> · <span className={`pill tier--${c.tier}`}>{c.tier}</span> · stage{' '}
+            <code>{c.ref}</code> · stage{' '}
             <span className="pill">
               {c.stage}
               {c.onHold ? ' · hold' : ''}
@@ -875,8 +983,7 @@ export default function CaseDetail() {
 
       <div className="tabs" role="tablist" aria-label="Case sections">
         {CASE_TABS.map((t) => {
-          const count =
-            t.id === 'files' ? docs.length : t.id === 'audit' ? c.activity.length : undefined;
+          const count = t.id === 'files' ? docs.length : undefined;
           return (
             <button
               key={t.id}
@@ -917,6 +1024,23 @@ export default function CaseDetail() {
             />
           )}
 
+        {draftAgreementDue && isOwner && (
+          <DraftAgreementTask
+            caseId={c.id}
+            correction={
+              c.stages?.legal?.decision === 'correction' && c.stages.legal.remark
+                ? { note: c.stages.legal.remark, by: c.stages.legal.actionedByName }
+                : null
+            }
+            onSent={async (ref) => {
+              setMsg(`${ref}: draft agreement sent to Legal.`);
+              await load();
+            }}
+          />
+        )}
+
+        <AgreementExecution caseId={c.id} />
+
         <section className="card">
           <div className="card__head">
             <h2>Vendor details</h2>
@@ -955,11 +1079,8 @@ export default function CaseDetail() {
             <div>
               Bank a/c <code>{c.bankAccount ?? '-'}</code>
             </div>
-            <div>Spend USD {c.spend.toLocaleString()}</div>
           </div>
-          <p className="muted">
-            Category: {c.categoryKey} · risk score {c.riskScore}
-          </p>
+          <p className="muted">Category: {categoryText}</p>
           {c.justification && <p>{c.justification}</p>}
         </section>
       </div>
@@ -984,28 +1105,47 @@ export default function CaseDetail() {
         aria-labelledby="casetab-audit"
         hidden={tab !== 'audit'}
       >
-        <section className="card">
-          <h2>Audit trail</h2>
-          <p className="section-intro">Every action taken on this case, most recent last.</p>
-          <ul className="timeline">
-            {c.activity.map((a2, i) => (
-              <li key={i}>
-                <span className="muted">{new Date(a2.at).toLocaleString()}</span>
-                {' · '}
-                <strong>{a2.action.replace(/_/g, ' ')}</strong>
-                {a2.fromStage && a2.toStage && a2.fromStage !== a2.toStage && (
-                  <>
-                    {' '}
-                    ({a2.fromStage} → {a2.toStage})
-                  </>
-                )}
-                {a2.note && <> · {a2.note}</>}
-              </li>
-            ))}
-            {c.activity.length === 0 && <li className="muted">No activity recorded yet.</li>}
-          </ul>
-        </section>
+        <CaseAuditTrail caseId={c.id} active={tab === 'audit'} />
       </div>
     </main>
+  );
+}
+
+/** A questionnaire answer shown as on the proposer's form, read-only. */
+function ReadOnlyChoice({
+  name,
+  question,
+  value,
+  options,
+}: {
+  name: string;
+  question: string;
+  value?: string | null;
+  options: [string, string][];
+}) {
+  return (
+    <div
+      className="qrow qrow--readonly"
+      role="radiogroup"
+      aria-label={question}
+      aria-readonly="true"
+    >
+      <span className="qrow__label">{question}</span>
+      <div className="qrow__opts">
+        {options.map(([v, label]) => (
+          <label key={v} className={`radio${value === v ? ' is-chosen' : ''}`}>
+            <input
+              type="radio"
+              name={name}
+              checked={value === v}
+              aria-readonly="true"
+              tabIndex={value === v ? 0 : -1}
+              onChange={() => undefined}
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+    </div>
   );
 }

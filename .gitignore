@@ -53,3 +53,6 @@ uploads/
 # local object storage (dev)
 .storage/
 **/.storage/
+
+# Graphify knowledge graph (generated)
+graphify-out/

@@ -56,6 +56,18 @@ pnpm format                 # prettier write
 
 Copy `.env.example` to `.env` before running. Never commit `.env`.
 
+## HFCL InfoSec requirements (mandatory)
+
+HFCL InfoSec's 27 recommendations for hosting VOMT on HFCL AWS must be met with no exceptions. The
+register and gap list are in `docs/security/HFCL_INFOSEC_REQUIREMENTS.md`. Check every change against it. In short:
+
+- **Auth:** SAML via Entra ID is the only production login, with IdP- and SP-initiated flows. There is no direct login, and SCIM provisions users.
+- **Documents and exports:** view-only by default. Download needs its own permission and is blocked for remote users.
+- **Material data:** bank, PAN, GST and payment edits need maker-checker.
+- **Uploads:** malware-scanned and quarantined before use.
+
+Build on the existing stack for now. AWS-specific controls (WAF, EKS, CloudTrail, SIEM) come at deployment.
+
 ## Conventions
 
 - **No hardcoded** secrets/URLs/tenant ids/credentials — everything via `packages/config` (env) or SecretsProvider.
@@ -100,6 +112,32 @@ Copy `.env.example` to `.env` before running. Never commit `.env`.
   categories/workflows, Postgres RLS, per-company keys, a self-service access-request form (requests
   still come from JIT/admin).
 
+- **Operation runs before SAP, not in parallel:** the parallel reviews are InfoSec (if flagged), FCU
+  and Legal. Then the case runs its sequential steps (`stageSequence` in
+  `packages/shared/src/stages.ts`): the approval levels, then Operation (`case.stage = 'operation'`),
+  then SAP. Foreign vendors skip FCU and Operation.
+
+- **Draft agreement (manual signature):** when the proposer picks a manually signed agreement, the
+  case still submits and the other reviews start in parallel, but Legal's row is `awaiting_draft`
+  (`AWAITING_DRAFT` in `cases.service.ts`), so it is not in the Legal queue. The proposer uploads
+  `draft_agreement` files on the case page (`DraftAgreementTask`) and sends them
+  (`POST /cases/:id/draft-agreement/submit`, owner only, needs a clean file). Legal then reviews.
+  The case list flags `draftAgreementDue`. Proof: `corepack pnpm --filter @vop/api check:draft-agreement`.
+
+- **Agreement execution (after Legal approves):** module `apps/api/src/agreement`, table
+  `case_agreement` (`sql/0015`). It runs alongside the remaining steps, and SAP confirmation waits
+  until it is signed (`assertReadyForSap`, called from the SAP decision endpoint). The Legal
+  approval hook is in `cases.controller.ts`.
+  - **Manual:** the proposer uploads `signed_agreement` files and submits them
+    (`POST /cases/:id/agreement/submit`).
+  - **Digital:** e-sign goes to 3 signers: the vendor signatory, the proposer and the Legal
+    approver. It uses the `ESIGN_PROVIDER` adapter: a mock in dev and `NotImplementedESign` as a
+    stub. Progress is polled when the case is viewed. When everyone has signed, the signed PDF is
+    stored as `signed_agreement`. Remind (pending signers, 1/min) and re-trigger (expired, declined
+    or failed; voids the old envelope) are allowed for the proposer, Legal and admin.
+  - **Mock markers:** a vendor name containing "expire" makes the link expire after a minute, and
+    "decline" makes the vendor decline.
+  - **UI:** `AgreementExecution`. Proof: `corepack pnpm --filter @vop/api check:agreement`.
 - **Approval levels L1 → L2 → L3:** optional sequential approvals between the parallel reviews and
   SAP (`packages/shared/src/stages.ts` — `APPROVAL_LEVELS`, `nextAfterApproval`). Each vendor
   category picks its levels (`vendor_category.approval_levels`, switched on the categories admin;
@@ -108,6 +146,19 @@ Copy `.env.example` to `.env` before running. Never commit `.env`.
   `/stages/l1..l3`, same decision endpoint as the reviews. Send-back returns to that level on
   resubmit; reopen resumes at a rejected level. Demo logins: `node apps/api/scripts/create-approvers.cjs`
   (`l1@`/`l2@`/`l3@vop.local`). Proof: `corepack pnpm --filter @vop/api check:levels`.
+
+- **FCU vendors (agencies):** FCU's "Overall findings" records the process owner (signed-in FCU
+  user), initiation date and who conducts the address checks: in-house (each "Yes" needs a proof,
+  doc types `fcu_residential_proof` / `fcu_office_proof`) or an FCU vendor agency. Handing off
+  (`POST /cases/:id/fcu/handoff`) makes the case visible to that agency's users (role `fcu_vendor`,
+  `users.fcu_agency_id`), who answer the two checks with proofs at `/fcu-agency/:id`; FCU then
+  approves. Agencies are per company (`fcu_agency`, `sql/0013`), managed at `/admin/fcu-vendors`.
+  Agencies cover one state (`fcu_agency.state`, `sql/0014`); hand-off picks the vendor's state
+  (pre-filled from the case's address state, else the GSTIN state code; `vendorStateOf` in
+  `packages/shared/src/india.ts`), then an agency in that state, whose email fills in.
+  Module `apps/api/src/fcu`. `node apps/api/scripts/create-fcu-vendor.cjs` seeds one dummy agency
+  per state per company (example.com emails) and the demo login (`fcuvendor@vop.local`, Demo FCU
+  Agency, Karnataka, HFCL).
 
 - **Phase 0 (Foundation):** ✅ done — committed on `master` (scaffold, providers, config, Prisma base schema, audit, health, docker-compose, CI, ADRs).
 - **Phase 1 (Identity & Access):** ✅ done, merged to `master` — local + OIDC/SAML auth with JIT provisioning, self-registration + manager approval (SoD + expiry/escalation), deny-by-default RBAC guard with IDOR + negative tests, DB-backed sessions, brute-force protection, user-admin + web console.
@@ -140,3 +191,12 @@ Copy `.env.example` to `.env` before running. Never commit `.env`.
 - ERP target + payload → before Phase 5.
 - Exact spend-band thresholds/approvers → before Phase 2 seed.
 - Break-glass local-login policy specifics.
+
+## Graphify Usage Rules
+
+- Always use Graphify to understand the project architecture and code relationships before making significant code changes.
+- Use Graphify to identify dependencies, impacted components, and related files.
+- Before modifying existing functionality, inspect the relevant dependency graph.
+- After significant changes, refresh or update the Graphify knowledge graph if supported.
+- Avoid rebuilding or analyzing the entire graph unnecessarily.
+- Use Graphify alongside normal code inspection and testing.

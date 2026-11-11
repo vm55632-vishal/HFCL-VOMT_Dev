@@ -15,6 +15,7 @@ import {
   categoryHasRcLimits,
   categoryIsForeign,
   MANUAL_KYC_DOC_TYPE,
+  INDIAN_STATES,
   RC_LIMIT_PER_VEHICLE,
   CONSTITUTIONS,
   CONSTITUTION_LABELS,
@@ -187,45 +188,6 @@ const padRefs = (rows: RefRow[]): RefRow[] =>
     ? rows
     : [...rows, ...Array.from({ length: MIN_REFERENCES - rows.length }, () => ({ ...EMPTY_REF }))];
 
-// States and union territories, for the address of a vendor without GST registration.
-const INDIAN_STATES = [
-  'Andaman and Nicobar Islands',
-  'Andhra Pradesh',
-  'Arunachal Pradesh',
-  'Assam',
-  'Bihar',
-  'Chandigarh',
-  'Chhattisgarh',
-  'Dadra and Nagar Haveli and Daman and Diu',
-  'Delhi',
-  'Goa',
-  'Gujarat',
-  'Haryana',
-  'Himachal Pradesh',
-  'Jammu and Kashmir',
-  'Jharkhand',
-  'Karnataka',
-  'Kerala',
-  'Ladakh',
-  'Lakshadweep',
-  'Madhya Pradesh',
-  'Maharashtra',
-  'Manipur',
-  'Meghalaya',
-  'Mizoram',
-  'Nagaland',
-  'Odisha',
-  'Puducherry',
-  'Punjab',
-  'Rajasthan',
-  'Sikkim',
-  'Tamil Nadu',
-  'Telangana',
-  'Tripura',
-  'Uttar Pradesh',
-  'Uttarakhand',
-  'West Bengal',
-];
 /** The registry's gender ("M", "male", "F"…) as a form option, or '' when unknown. */
 function panGender(g?: string): string {
   const v = (g ?? '').trim().toLowerCase();
@@ -370,6 +332,8 @@ function NewCaseInner() {
   const draftIdRef = useRef<string | null>(null);
   const savingRef = useRef(false);
   const dirtyRef = useRef(false);
+  // A Save draft click that arrived while another save was running: record the next save.
+  const manualSaveRef = useRef(false);
   const submittedRef = useRef(false);
   // A reopened draft keeps its GSTIN: choosing a PAN normally clears the GST selection.
   const pendingGstinRef = useRef<string | null>(null);
@@ -668,9 +632,6 @@ function NewCaseInner() {
   // --- InfoSec questionnaire ---
   const isecAnswered = INFOSEC_QUESTIONS.every(
     (q) => (f as unknown as Record<string, string>)[q.key] !== '',
-  );
-  const infosecWillRoute = INFOSEC_QUESTIONS.some(
-    (q) => (f as unknown as Record<string, string>)[q.key] === 'yes',
   );
 
   // --- IFSC -> bank/branch via Razorpay, when the IFSC is well-formed ---
@@ -1021,37 +982,45 @@ function NewCaseInner() {
   }, []);
 
   // Single-flight save: edits made while a save is running are sent right after it, in order.
-  const flushDraft = useCallback(async (): Promise<boolean> => {
-    if (submittedRef.current || !fRef.current.categoryKey) return false;
-    if (savingRef.current) {
-      dirtyRef.current = true;
-      return true;
-    }
-    savingRef.current = true;
-    setDraftSaving(true);
-    try {
-      do {
-        dirtyRef.current = false;
-        const body = JSON.stringify(draftBody());
-        if (!draftIdRef.current) {
-          const r = await apiFetch<{ id: string }>('/cases/drafts', { method: 'POST', body });
-          draftIdRef.current = r.id;
-          setDraftId(r.id);
-        } else {
-          await apiFetch(`/cases/${draftIdRef.current}/draft`, { method: 'PUT', body });
-        }
-        setDraftSavedAt(new Date());
-        setDraftError(null);
-      } while (dirtyRef.current && !submittedRef.current);
-      return true;
-    } catch (err) {
-      setDraftError(err instanceof Error ? err.message : 'Could not save the draft.');
-      return false;
-    } finally {
-      savingRef.current = false;
-      setDraftSaving(false);
-    }
-  }, [draftBody]);
+  // `manual` = the Save draft button: that save is recorded in the audit trail (autosaves are not).
+  const flushDraft = useCallback(
+    async (manual = false): Promise<boolean> => {
+      if (submittedRef.current || !fRef.current.categoryKey) return false;
+      if (savingRef.current) {
+        dirtyRef.current = true;
+        if (manual) manualSaveRef.current = true;
+        return true;
+      }
+      savingRef.current = true;
+      setDraftSaving(true);
+      if (manual) manualSaveRef.current = true;
+      try {
+        do {
+          dirtyRef.current = false;
+          const body = JSON.stringify(draftBody());
+          const q = manualSaveRef.current ? '?trigger=save' : '';
+          manualSaveRef.current = false;
+          if (!draftIdRef.current) {
+            const r = await apiFetch<{ id: string }>(`/cases/drafts${q}`, { method: 'POST', body });
+            draftIdRef.current = r.id;
+            setDraftId(r.id);
+          } else {
+            await apiFetch(`/cases/${draftIdRef.current}/draft${q}`, { method: 'PUT', body });
+          }
+          setDraftSavedAt(new Date());
+          setDraftError(null);
+        } while (dirtyRef.current && !submittedRef.current);
+        return true;
+      } catch (err) {
+        setDraftError(err instanceof Error ? err.message : 'Could not save the draft.');
+        return false;
+      } finally {
+        savingRef.current = false;
+        setDraftSaving(false);
+      }
+    },
+    [draftBody],
+  );
 
   // Autosave about a second after the proposer stops typing, once there is something to keep.
   useEffect(() => {
@@ -1257,6 +1226,8 @@ function NewCaseInner() {
   const [step, setStep] = useState(0);
   // The pages this vendor goes through, in order. Digi KYC (and the FCU checks) do not apply to a
   // foreign vendor; every vendor ends on the read-only review page, which submits the case.
+  // The agreement question applies to every vendor, except a foreign one not signing an agreement.
+  const agreementAsked = !isForeign || f.signAgreement === 'yes';
   const stepOrder = isForeign ? [0, 1, 2, 3, REVIEW_STEP] : [0, 1, 2, 3, DIGI_STEP, REVIEW_STEP];
   const stepPos = Math.max(0, stepOrder.indexOf(step));
   const nextStep = (n: number) => stepOrder[stepOrder.indexOf(n) + 1] ?? n;
@@ -1269,8 +1240,6 @@ function NewCaseInner() {
   const kycCaseId = editId || draftId;
   const [digiStatus, setDigiStatus] = useState<string | null>(null);
   const [manualKycDocs, setManualKycDocs] = useState(0);
-  // The agreement question applies to every vendor, except a foreign one not signing an agreement.
-  const agreementAsked = !isForeign || f.signAgreement === 'yes';
   // KYC is done when Digi KYC passed, or (manual route) supporting documents are uploaded.
   const kycDone =
     kind === 'resubmit' ||
@@ -1384,7 +1353,7 @@ function NewCaseInner() {
         className="btn btn--ghost"
         type="button"
         disabled={busy || draftSaving}
-        onClick={() => void flushDraft()}
+        onClick={() => void flushDraft(true)}
       >
         {draftSaving ? 'Saving…' : 'Save draft'}
       </button>
@@ -1683,11 +1652,6 @@ function NewCaseInner() {
                       : { label: 'Agreement: manual signature', tone: 'info' as const },
                   ]
                 : []),
-              INFOSEC_QUESTIONS.some(
-                (q) => (f as unknown as Record<string, string>)[q.key] === 'yes',
-              )
-                ? { label: 'Routed to InfoSec review', tone: 'warn' as const }
-                : { label: 'No InfoSec review', tone: 'info' as const },
             ]}
           />
         )}
@@ -2469,12 +2433,6 @@ function NewCaseInner() {
                       );
                     })}
                   </div>
-                  {infosecWillRoute && (
-                    <div className="namematch namematch--warn" style={{ marginTop: 14 }}>
-                      Based on these answers, this case will be routed to{' '}
-                      <strong>InfoSec review</strong> and held until they sign off.
-                    </div>
-                  )}
                 </section>
 
                 <section className="card">
@@ -2544,6 +2502,11 @@ function NewCaseInner() {
                       </div>
                     )}
                   </div>
+                  {agreementAsked && f.agreementMode === 'manual' && (
+                    <p className="muted tiny" style={{ marginTop: 10 }}>
+                      After you submit, upload the draft agreement on the case to send it to Legal.
+                    </p>
+                  )}
                 </section>
 
                 <section className="card">

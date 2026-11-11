@@ -31,7 +31,7 @@ export const isDocumentSource = (v: unknown): v is DocumentSource =>
  */
 export function documentSourceFor(docType: string, source?: string | null): DocumentSource {
   if (isDocumentSource(source)) return source;
-  if (docType === 'fcu_dd_report') return 'fcu_review';
+  if (docType.startsWith('fcu_')) return 'fcu_review';
   if (docType.endsWith('_photo')) return 'vendor_form';
   return 'case_files';
 }
@@ -55,9 +55,12 @@ const DOC_TYPE_LABELS: Record<string, string> = {
   tax_residency_certificate: 'Tax residency certificate',
   related_party_declaration: 'Related-party declaration',
   fcu_dd_report: 'FCU due-diligence report',
+  fcu_residential_proof: 'Residential address check proof',
+  fcu_office_proof: 'Office address check proof',
   karta_photo: 'Photograph of the Karta',
   kyc_document: 'KYC supporting document',
   signed_agreement: 'Signed vendor agreement',
+  draft_agreement: 'Draft vendor agreement',
   other: 'Other',
 };
 
@@ -73,6 +76,9 @@ export const MANUAL_KYC_DOC_TYPE = 'kyc_document';
 
 /** Document type of the manually signed vendor agreement. */
 export const SIGNED_AGREEMENT_DOC_TYPE = 'signed_agreement';
+
+/** Document type of the draft vendor agreement the proposer uploads when it is signed manually. */
+export const DRAFT_AGREEMENT_DOC_TYPE = 'draft_agreement';
 
 /** Longest comment kept with an uploaded document. */
 export const DOCUMENT_COMMENT_MAX = 500;

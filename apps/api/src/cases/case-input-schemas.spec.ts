@@ -138,11 +138,11 @@ describe('management structure by type of constitution', () => {
       'partners.0.pan',
     ]);
   });
-  it("still needs a married partner's spouse name", () => {
+  it("does not need a married partner's spouse name", () => {
     const firm = { ...base, constitution: 'partnership' };
     expect(
       paths({ ...firm, partners: [{ ...partner, maritalStatus: 'Married' }, partner] }),
-    ).toEqual(['partners.0.spouseName']);
+    ).toEqual([]);
   });
   it('takes exactly one Karta for an HUF', () => {
     const karta = { ...person, residencePhone: '01342255667' };

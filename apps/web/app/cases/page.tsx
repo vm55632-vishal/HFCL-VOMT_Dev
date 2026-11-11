@@ -27,6 +27,10 @@ interface CaseRow {
   infosecRequired: boolean;
   dueAt: string | null;
   createdAt: string;
+  /** The proposer still has to send the draft agreement to Legal. */
+  draftAgreementDue?: boolean;
+  /** Legal approved; the proposer still has to upload the signed agreement. */
+  signedAgreementDue?: boolean;
 }
 
 type StatusFilter = 'all' | 'open' | 'closed' | 'cancelled' | 'hold';
@@ -286,6 +290,24 @@ function CasesInner() {
                       <span className="pill pill--warn" style={{ marginLeft: 6 }}>
                         InfoSec
                       </span>
+                    )}
+                    {c.draftAgreementDue && (
+                      <Link
+                        href={`/cases/${c.id}#draft-agreement`}
+                        className="pill pill--warn"
+                        style={{ marginLeft: 6 }}
+                      >
+                        Draft agreement due
+                      </Link>
+                    )}
+                    {c.signedAgreementDue && (
+                      <Link
+                        href={`/cases/${c.id}#agreement`}
+                        className="pill pill--warn"
+                        style={{ marginLeft: 6 }}
+                      >
+                        Signed agreement due
+                      </Link>
                     )}
                   </td>
                   <td>

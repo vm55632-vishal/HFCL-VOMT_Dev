@@ -19,11 +19,13 @@ export interface DashboardStats {
 export class StatsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async dashboard(actor: AuthUser): Promise<DashboardStats> {
+  /** `from`: only cases raised on or after this date (the dashboard's period filter). */
+  async dashboard(actor: AuthUser, from?: Date): Promise<DashboardStats> {
     const canAll = actor.permissions.has(PERMISSIONS.VendorReadAll);
     // Drafts are unsubmitted work in progress, not part of the onboarding pipeline.
     const scope: Prisma.CaseWhereInput = {
       stage: { not: 'draft' },
+      ...(from ? { createdAt: { gte: from } } : {}),
       ...(canAll ? {} : { OR: [...ownedBy(actor.id), { assigneeId: actor.id }] }),
     };
 

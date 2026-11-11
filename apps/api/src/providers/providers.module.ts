@@ -11,8 +11,10 @@ import {
   KEY_PROVIDER,
   VERIFICATION_PROVIDER,
   KYC_PROVIDER,
+  ESIGN_PROVIDER,
 } from './contracts';
 import { MockKycProvider, NotImplementedKyc } from './kyc.adapters';
+import { MockESignProvider, NotImplementedESign } from './esign.adapters';
 import { LocalFsStorage, MinioStorage, R2Storage, NotImplementedStorage } from './storage.adapters';
 import {
   EnvSecretsProvider,
@@ -154,6 +156,13 @@ const providers: Provider[] = [
     useFactory: (c: AppConfig) =>
       c.drivers.verification === 'mock' ? new MockKycProvider() : new NotImplementedKyc(),
   },
+  {
+    // E-sign of the vendor agreement: mock for dev, the live provider once it is chosen.
+    provide: ESIGN_PROVIDER,
+    inject: [APP_CONFIG],
+    useFactory: (c: AppConfig) =>
+      c.drivers.verification === 'mock' ? new MockESignProvider() : new NotImplementedESign(),
+  },
 ];
 
 @Global()
@@ -169,6 +178,7 @@ const providers: Provider[] = [
     KEY_PROVIDER,
     VERIFICATION_PROVIDER,
     KYC_PROVIDER,
+    ESIGN_PROVIDER,
   ],
 })
 export class ProvidersModule {}

@@ -1,11 +1,32 @@
 'use client';
 import Link from 'next/link';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch, apiFetchSwr, ApiError } from '../../lib/api';
 import { SkeletonCards, SkeletonRows } from '../../components/Skeleton';
 import { Icon } from '../../components/icons';
+
+/** The dashboard's period filter: how far back to count cases (by the date they were raised). */
+const PERIODS = [
+  { key: 'all', label: 'All time', days: 0 },
+  { key: '7d', label: 'Last 7 days', days: 7 },
+  { key: '30d', label: 'Last 30 days', days: 30 },
+  { key: '90d', label: 'Last 3 months', days: 90 },
+  { key: '180d', label: 'Last 6 months', days: 180 },
+  { key: '365d', label: 'Last 12 months', days: 365 },
+] as const;
+type PeriodKey = (typeof PERIODS)[number]['key'];
+
+/** `?from=YYYY-MM-DD` for a period, or '' for all time. */
+function fromQuery(key: PeriodKey): string {
+  const days = PERIODS.find((p) => p.key === key)?.days ?? 0;
+  if (!days) return '';
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `from=${iso}`;
+}
 
 interface Stats {
   scope: string;
@@ -48,6 +69,7 @@ const STAGE_PROGRESS: Record<string, number> = {
   l1: 70,
   l2: 78,
   l3: 85,
+  operation: 88,
   sap: 90,
   approved: 100,
   rejected: 100,
@@ -124,6 +146,8 @@ export default function Dashboard() {
   const [rows, setRows] = useState<CaseRow[] | null>(null);
   const [queueRole, setQueueRole] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [period, setPeriod] = useState<PeriodKey>('all');
+  const firstPeriod = useRef(true);
 
   const load = useCallback(async () => {
     try {
@@ -156,6 +180,11 @@ export default function Dashboard() {
       const meRes = meResult.me;
       if (meRes?.status === 'PENDING_APPROVAL') {
         router.replace('/pending');
+        return;
+      }
+      // An FCU vendor (agency) user works only from their own list of handed-off cases.
+      if (meRes?.roles.includes('fcu_vendor') && meRes.roles.length === 1) {
+        router.replace('/fcu-agency');
         return;
       }
       setMe(meRes);
@@ -198,6 +227,27 @@ export default function Dashboard() {
     void load();
   }, [load]);
 
+  // The period filter (proposer view): reload the figures and the cases for the chosen period.
+  // The first load (all time) is done by `load` above.
+  useEffect(() => {
+    if (firstPeriod.current) {
+      firstPeriod.current = false;
+      return;
+    }
+    const qs = fromQuery(period);
+    setS(null);
+    setRows(null);
+    void Promise.all([
+      apiFetch<Stats>(`/stats/dashboard${qs ? `?${qs}` : ''}`),
+      apiFetch<CaseRow[]>(`/cases${qs ? `?${qs}` : ''}`).catch(() => [] as CaseRow[]),
+    ])
+      .then(([st, cs]) => {
+        setS(st);
+        setRows(sortRecent(cs, true));
+      })
+      .catch((err) => setMsg(err instanceof ApiError ? err.message : 'Failed to load.'));
+  }, [period]);
+
   const approved = s?.byStage.find((x) => x.stage === 'approved')?.count ?? 0;
   const rejected = s?.byStage.find((x) => x.stage === 'rejected')?.count ?? 0;
   const firstName = me?.name?.split(' ')[0] ?? '';
@@ -208,12 +258,31 @@ export default function Dashboard() {
   return (
     <main className="wrap">
       <header className="dashhead">
-        <h1>Welcome{firstName ? `, ${firstName}` : ''}</h1>
-        <p className="lead">
-          {isReviewer
-            ? `Cases assigned to you for ${ROLE_LABEL[queueRole!] ?? queueRole} review.`
-            : 'Track your vendor onboarding requests and their progress.'}
-        </p>
+        <div>
+          <h1>Welcome{firstName ? `, ${firstName}` : ''}</h1>
+          <p className="lead">
+            {isReviewer
+              ? `Cases assigned to you for ${ROLE_LABEL[queueRole!] ?? queueRole} review.`
+              : 'Track your vendor onboarding requests and their progress.'}
+          </p>
+        </div>
+        {!isReviewer && me && (
+          <label className="dash-period">
+            <Icon name="clock" size={16} />
+            <span className="sr-only">Show cases raised in</span>
+            <select
+              aria-label="Show cases raised in"
+              value={period}
+              onChange={(e) => setPeriod(e.target.value as PeriodKey)}
+            >
+              {PERIODS.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </header>
 
       {msg && <p className="error">{msg}</p>}
@@ -238,9 +307,9 @@ export default function Dashboard() {
         <SkeletonCards count={4} />
       ) : (
         <div className="statgrid">
-          <StatCard icon="layers" tone="info" n={s.total} label="Total cases" />
+          <StatCard icon="layers" tone="info" n={s.total} label="Cases requested" />
           <StatCard icon="clock" tone="warn" n={s.active} label="In progress" />
-          <StatCard icon="check" tone="ok" n={approved} label="Approved" />
+          <StatCard icon="check" tone="ok" n={approved} label="Vendors onboarded" />
           <StatCard icon="x" tone="danger" n={rejected} label="Rejected" />
         </div>
       )}
@@ -260,7 +329,13 @@ export default function Dashboard() {
               'Nothing is awaiting your review right now.'
             ) : (
               <>
-                No cases yet. <Link href="/cases/new">Raise your first case</Link>.
+                {period === 'all' ? (
+                  <>
+                    No cases yet. <Link href="/cases/new">Raise your first case</Link>.
+                  </>
+                ) : (
+                  'No cases raised in this period.'
+                )}
               </>
             )}
           </p>

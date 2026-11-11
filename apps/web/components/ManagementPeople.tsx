@@ -246,8 +246,11 @@ export default function ManagementPeople({
       <div className="grid2">
         {def.fields.map((k) => (
           <label key={k} className={k === 'address' ? 'span2' : undefined}>
-            {label(k)} {k === 'spouseName' ? '(if married)' : ''}
-            {star(k)}
+            <span>
+              {label(k)}
+              {k === 'spouseName' ? ' (if married)' : ''}
+              {star(k)}
+            </span>
             <PersonInput
               field={k}
               row={row}

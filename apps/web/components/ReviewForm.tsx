@@ -50,15 +50,15 @@ export function formatBytes(n: number): string {
   return `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
-/** Click-or-drop file area. Calls `onFile` with the chosen file; the caller does the upload. */
+/** Click-or-drop file area for one or more files. Calls `onFiles`; the caller does the upload. */
 export function Dropzone({
-  onFile,
+  onFiles,
   busy,
   invalid,
   accept,
   hint,
 }: {
-  onFile: (file: File) => void;
+  onFiles: (files: File[]) => void;
   busy?: boolean;
   invalid?: boolean;
   accept: string;
@@ -76,17 +76,18 @@ export function Dropzone({
       onDrop={(e) => {
         e.preventDefault();
         setOver(false);
-        const file = e.dataTransfer.files?.[0];
-        if (file && !busy) onFile(file);
+        const files = Array.from(e.dataTransfer.files ?? []);
+        if (files.length && !busy) onFiles(files);
       }}
     >
       <input
         type="file"
         accept={accept}
+        multiple
         disabled={busy}
         onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) onFile(file);
+          const files = Array.from(e.target.files ?? []);
+          if (files.length) onFiles(files);
           e.currentTarget.value = ''; // allow re-selecting the same file
         }}
       />
@@ -98,7 +99,7 @@ export function Dropzone({
           'Uploading and scanning…'
         ) : (
           <>
-            <u>Choose a file</u> or drag it here
+            <u>Choose files</u> or drag them here
           </>
         )}
       </span>

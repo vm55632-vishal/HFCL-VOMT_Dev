@@ -179,17 +179,17 @@ export const MANAGEMENT: Record<ManagementRole, ManagementDef> = {
 
 /**
  * Whether a person's field must be filled for this role. Roles without an explicit list need every
- * field, and the spouse name only when the person is married.
+ * field except the spouse name, which is always optional (even for a married person).
  */
 export function personFieldRequired(
   role: ManagementRole,
   field: PersonField,
-  maritalStatus?: string,
+  // Kept so callers need not change; marital status no longer makes any field mandatory.
+  _maritalStatus?: string,
 ): boolean {
   const def = MANAGEMENT[role];
   if (def.required) return def.required.includes(field);
-  if (field === 'spouseName') return maritalStatus === 'Married';
-  return true;
+  return field !== 'spouseName';
 }
 
 /** Document type of the photograph uploaded for a role that needs one. */

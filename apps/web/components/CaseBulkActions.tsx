@@ -18,6 +18,8 @@ export interface BulkRow {
   onHold: boolean;
   createdAt: string;
   dueAt: string | null;
+  /** This user raised the case (or is an administrator), so may cancel, reopen or delete it. */
+  canManage?: boolean;
 }
 
 export type ServerAction = 'hold' | 'resume' | 'cancel' | 'reopen' | 'delete';
@@ -27,12 +29,15 @@ const FINISHED = ['approved', 'rejected', 'cancelled'];
 
 /** Which selected cases each action can apply to. The server re-checks every case. */
 const APPLIES: Record<ServerAction, (r: BulkRow) => boolean> = {
-  cancel: (r) => ['review', 'l1', 'l2', 'l3', 'sap'].includes(r.stage),
-  reopen: (r) => r.stage === 'rejected' || r.stage === 'cancelled',
+  cancel: (r) => !!r.canManage && ['review', 'l1', 'l2', 'l3', 'sap'].includes(r.stage),
+  reopen: (r) => !!r.canManage && (r.stage === 'rejected' || r.stage === 'cancelled'),
   hold: (r) => r.stage !== 'draft' && !FINISHED.includes(r.stage) && !r.onHold,
   resume: (r) => r.onHold && !FINISHED.includes(r.stage),
-  delete: () => true,
+  delete: (r) => !!r.canManage,
 };
+
+/** Actions only the case's proposer or an administrator may take. */
+const OWNER_ONLY: readonly MenuAction[] = ['cancel', 'reopen', 'delete'];
 
 const ITEMS: { action: MenuAction; label: string; hint: string; danger?: boolean }[] = [
   {
@@ -262,7 +267,10 @@ export function CaseBulkBar({
         </button>
         {open && (
           <div className="bulk__menu" role="menu">
-            {ITEMS.map((it) => {
+            {ITEMS.filter(
+              // Not offered at all to someone who manages none of these cases (e.g. a reviewer).
+              (it) => !OWNER_ONLY.includes(it.action) || rows.some((r) => r.canManage),
+            ).map((it) => {
               const n =
                 it.action === 'export' ? chosen.length : chosen.filter(APPLIES[it.action]).length;
               return (

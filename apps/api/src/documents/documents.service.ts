@@ -102,6 +102,21 @@ export class DocumentsService {
     meta: { source?: string; comment?: string } = {},
   ) {
     await this.caseAndAuthz(actor, caseId);
+    return this.store(actor, caseId, docType, file, expiryDate, meta);
+  }
+
+  /**
+   * Validate, scan, store and audit an upload. The caller has already checked that the actor may
+   * add files to this case (the normal case check above, or the FCU agency's own assignment check).
+   */
+  async store(
+    actor: AuthUser,
+    caseId: string,
+    docType: string,
+    file: UploadedFile,
+    expiryDate?: string,
+    meta: { source?: string; comment?: string } = {},
+  ) {
     if (meta.source && !isDocumentSource(meta.source)) {
       throw new BadRequestException('Unknown upload source.');
     }
@@ -215,6 +230,11 @@ export class DocumentsService {
    */
   async remove(actor: AuthUser, caseId: string, ids: string[]) {
     const { stage } = await this.caseAndAuthz(actor, caseId);
+    return this.removeFiles(actor, caseId, stage, ids);
+  }
+
+  /** Remove files after the caller has checked access to the case (see {@link remove}). */
+  async removeFiles(actor: AuthUser, caseId: string, stage: string, ids: string[]) {
     const docs = await this.prisma.document.findMany({
       where: { id: { in: ids }, caseId },
       select: { id: true, docType: true, sha256: true, storageKey: true, uploadedById: true },

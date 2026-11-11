@@ -40,10 +40,12 @@ const MAIN: Item[] = [
 ];
 
 const ADMIN: Item[] = [
+  { href: '/admin', label: 'Admin home', icon: <Icon name="grid" /> },
   { href: '/admin/access-requests', label: 'Access requests', icon: <Icon name="userplus" /> },
   { href: '/admin/roles', label: 'Role management', icon: <Icon name="key" /> },
   { href: '/admin/users', label: 'User management', icon: <Icon name="users" /> },
   { href: '/admin/companies', label: 'Companies', icon: <Icon name="building" /> },
+  { href: '/admin/fcu-vendors', label: 'FCU vendors', icon: <Icon name="shield" /> },
   { href: '/admin/categories', label: 'Vendor categories', icon: <Icon name="tag" /> },
   { href: '/admin/workflows', label: 'Workflows', icon: <Icon name="flow" /> },
 ];
@@ -99,8 +101,8 @@ export default function Sidebar() {
 
   if (hidden) return null;
 
-  const can = (perm?: string) => !perm || (me?.permissions.includes(perm) ?? false);
-  const isAdmin = me?.permissions.includes(ADMIN_PERM) ?? false;
+  const can = (perm?: string) => !perm || (me?.permissions?.includes(perm) ?? false);
+  const isAdmin = me?.permissions?.includes(ADMIN_PERM) ?? false;
   // Parallel review-stage queues — shown to the role that owns each stage.
   const STAGE_QUEUES: { role: string; label: string }[] = [
     { role: 'infosec', label: 'InfoSec queue' },
@@ -112,7 +114,10 @@ export default function Sidebar() {
     { role: 'l3', label: 'L3 approvals' },
     { role: 'sap', label: 'SAP confirmation' },
   ];
-  const myQueues = STAGE_QUEUES.filter((q) => me?.roles.includes(q.role));
+  const myRoles = me?.roles ?? [];
+  const myQueues = STAGE_QUEUES.filter((q) => myRoles.includes(q.role));
+  // An FCU vendor (agency) user sees only their FCU checks.
+  const agencyOnly = myRoles.length > 0 && myRoles.every((r) => r === 'fcu_vendor');
   // Highlight the single best-matching link (longest href that prefixes the path), so e.g.
   // "/cases/new" activates "New vendor request" rather than also lighting up "My cases".
   const allHrefs = [...MAIN, ...ADMIN].map((i) => i.href);
@@ -129,7 +134,18 @@ export default function Sidebar() {
 
       <nav className="sidebar__nav">
         <div className="sidebar__group">
-          {MAIN.filter((i) => can(i.perm)).map((i) => (
+          {agencyOnly && (
+            <Link
+              href="/fcu-agency"
+              className={`sidebar__link${pathname.startsWith('/fcu-agency') ? ' is-active' : ''}`}
+            >
+              <span className="sidebar__icon">
+                <Icon name="shield" />
+              </span>
+              FCU checks
+            </Link>
+          )}
+          {MAIN.filter((i) => !agencyOnly && can(i.perm)).map((i) => (
             <Link
               key={i.href}
               href={i.href}

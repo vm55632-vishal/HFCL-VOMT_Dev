@@ -2,15 +2,18 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CASE_FILE_TYPES,
   DOCUMENT_COMMENT_MAX,
   DOCUMENT_SOURCE_LABELS,
   docTypeLabel,
   isDocumentSource,
 } from '@vop/shared';
-import { API_BASE, ApiError, apiFetch, apiUpload } from '../lib/api';
+import { API_BASE, ApiError, apiFetch, apiUpload, openDocument } from '../lib/api';
 import { Icon } from './icons';
+import DocLink from './DocLink';
 import { initials } from './DetailParts';
+
+/** Document type recorded for a file added from the Files tab (no type is asked there). */
+const CASE_FILE_DOC_TYPE = 'other';
 
 export interface CaseFile {
   id: string;
@@ -147,12 +150,7 @@ export default function CaseFiles({
     setNote(null);
     for (const [i, f] of downloadable.entries()) {
       if (i > 0) await new Promise((r) => setTimeout(r, 400));
-      const a = document.createElement('a');
-      a.href = downloadUrl(caseId, f.id);
-      a.rel = 'noopener';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      await openDocument(downloadUrl(caseId, f.id), f.filename, true);
     }
   }
 
@@ -419,14 +417,15 @@ function FileRow({
       </td>
       <td className="cf-dlcell">
         {clean && (
-          <a
+          <DocLink
             className="cf-dl"
             href={downloadUrl(caseId, f.id)}
-            aria-label={`Download ${f.filename}`}
-            title="Download"
+            filename={f.filename}
+            download
+            title={`Download ${f.filename}`}
           >
             <Icon name="download" size={16} />
-          </a>
+          </DocLink>
         )}
       </td>
     </tr>
@@ -443,7 +442,6 @@ function Uploader({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [docType, setDocType] = useState<string>('');
   const [comment, setComment] = useState('');
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -461,17 +459,17 @@ function Uploader({
 
   function reset() {
     setFile(null);
-    setDocType('');
     setComment('');
   }
 
   async function upload() {
-    if (!file || !docType || busy) return;
+    if (!file || busy) return;
     setBusy(true);
     setNote(null);
     const form = new FormData();
     form.append('file', file);
-    form.append('docType', docType);
+    // The Files tab does not ask for a document type; the comment says what the file is.
+    form.append('docType', CASE_FILE_DOC_TYPE);
     form.append('source', 'case_files');
     if (comment.trim()) form.append('comment', comment.trim());
     try {
@@ -547,18 +545,7 @@ function Uploader({
               <Icon name="close" size={16} />
             </button>
           </div>
-          <div className="cf-form">
-            <label>
-              <span>Document type</span>
-              <select value={docType} onChange={(e) => setDocType(e.target.value)}>
-                <option value="">Select…</option>
-                {CASE_FILE_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {docTypeLabel(t)}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <div className="cf-form cf-form--single">
             <label className="cf-form__wide">
               <span>
                 Comment <em>optional</em>
@@ -579,13 +566,7 @@ function Uploader({
             <button type="button" className="btn btn--ghost" onClick={reset} disabled={busy}>
               Cancel
             </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void upload()}
-              disabled={!docType || busy}
-              title={docType ? undefined : 'Choose the document type first'}
-            >
+            <button type="button" className="btn" onClick={() => void upload()} disabled={busy}>
               <Icon name="upload" size={16} />
               {busy ? 'Uploading…' : 'Upload'}
             </button>

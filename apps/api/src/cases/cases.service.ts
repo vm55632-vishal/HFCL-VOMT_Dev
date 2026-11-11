@@ -20,10 +20,16 @@ import {
   categoryHasRcLimits,
   categoryIsForeign,
   MANUAL_KYC_DOC_TYPE,
+  DRAFT_AGREEMENT_DOC_TYPE,
+  FCU_RESIDENTIAL_PROOF_DOC_TYPE,
+  FCU_OFFICE_PROOF_DOC_TYPE,
   newId,
   PERMISSIONS,
   activeReviewStages,
   isApprovalLevel,
+  isSequentialStage,
+  stageSequence,
+  type SequentialStage,
   nextAfterApproval,
   normaliseApprovalLevels,
   isConstitution,
@@ -59,6 +65,7 @@ import type { AuthUser } from '../auth/auth-user';
 import { TeamStructureService, TEAM_FIELDS, type TeamOverrides } from './team-structure.service';
 import { STORAGE_PROVIDER, type StorageProvider } from '../providers/contracts';
 import { caseOwnerIds, isCaseOwner, ownedBy } from './case-ownership';
+import { buildTrailSnapshot, diffTrailSnapshots, type TrailSnapshot } from './case-trail';
 
 /** Workflow stage keys that have their own per-stage reporting table. */
 type StageTable = 'draft' | 'infosec' | 'fcu' | 'operation' | 'sap' | 'legal' | 'l1' | 'l2' | 'l3';
@@ -76,6 +83,8 @@ export const FCU_REPORT_DOC_TYPE = 'fcu_dd_report';
 
 /** What the FCU records on its review screen. */
 export interface FcuFindings {
+  initiatedOn: string;
+  conductedBy: 'inhouse' | 'agency';
   residentialAddressCheck: boolean;
   officeAddressCheck: boolean;
   overallFinding: 'positive' | 'negative';
@@ -90,6 +99,8 @@ function stageData(
   if (stageKey === 'legal' && extra?.agreement) return { agreement: extra.agreement.trim() };
   if (stageKey === 'fcu' && extra?.fcu) {
     return {
+      initiatedOn: extra.fcu.initiatedOn,
+      conductedBy: extra.fcu.conductedBy,
       residentialAddressCheck: extra.fcu.residentialAddressCheck,
       officeAddressCheck: extra.fcu.officeAddressCheck,
       overallFinding: extra.fcu.overallFinding,
@@ -323,6 +334,9 @@ export interface DuplicateFlag {
   legalName: string;
 }
 
+/** Legal's stage status while the proposer still has to send the draft agreement. */
+export const AWAITING_DRAFT = 'awaiting_draft';
+
 @Injectable()
 export class CasesService {
   // Sub-category display names (a tiny, slow-changing table) for the case list, cached briefly so
@@ -371,6 +385,22 @@ export class CasesService {
   private async nextRef(): Promise<string> {
     const rows = await this.prisma.$queryRaw<{ n: bigint }[]>`SELECT nextval('case_ref_seq') AS n`;
     return `VOMT-${String(Number(rows[0]?.n ?? 1)).padStart(6, '0')}`;
+  }
+
+  /**
+   * The review stages and approval levels whose case list is "my work" for this user. Empty for
+   * administrators and auditors, who keep the full view.
+   */
+  private reviewerStages(actor: AuthUser): string[] {
+    if (
+      actor.permissions.has(PERMISSIONS.WorkflowManage) ||
+      actor.permissions.has(PERMISSIONS.AuditRead)
+    ) {
+      return [];
+    }
+    return actor.roles.filter(
+      (r) => REVIEW_STAGES.includes(r as ReviewStage) || r === 'sap' || isApprovalLevel(r),
+    );
   }
 
   private canSeeAll(actor: AuthUser): boolean {
@@ -768,12 +798,32 @@ export class CasesService {
           })
       : Promise.resolve();
     namesDone.catch(() => undefined);
+    // The sub-category's display name, for reviewers (the key alone is an internal id).
+    const subKey = c.subCategoryKey as string | null | undefined;
+    const subNameDone: Promise<void> = subKey
+      ? this.subCategoryNames
+          .get('all', async () => {
+            const subs = await this.prisma.vendorSubCategory.findMany({
+              select: { key: true, name: true },
+            });
+            return new Map(subs.map((s) => [s.key, s.name]));
+          })
+          .then((names) => {
+            out.subCategoryName = names.get(subKey) ?? null;
+          })
+      : Promise.resolve();
+    subNameDone.catch(() => undefined);
     out.stages = stages;
     out.reviewStages = activeReviewStages(
       Boolean(c.infosecRequired),
       categoryIsForeign(c.categoryKey as string | undefined),
     );
-    out.approvalLevels = normaliseApprovalLevels(c.approvalLevels as string[] | undefined);
+    // The steps after the parallel reviews, in order (approval levels, then Operation). The web
+    // shows these as one-after-another stages before SAP.
+    out.approvalLevels = stageSequence(
+      normaliseApprovalLevels(c.approvalLevels as string[] | undefined),
+      categoryIsForeign(c.categoryKey as string | undefined),
+    );
 
     // Registry results captured when the vendor was entered (PAN / GST / bank / MSME), decrypted
     // for the "full details" view. Data minimisation: the full PAN number, Aadhaar details and the
@@ -902,7 +952,7 @@ export class CasesService {
     } else {
       out.signatoryPan = g.signatoryPanEnc ? '••••••••••' : null;
     }
-    await namesDone;
+    await Promise.all([namesDone, subNameDone]);
     return out;
   }
 
@@ -981,6 +1031,154 @@ export class CasesService {
         flags.push({ field: 'phone', ref, legalName: r.legalName });
     }
     return flags;
+  }
+
+  /** Clean draft vendor agreements on the case. */
+  private draftAgreementCount(caseId: string) {
+    return this.prisma.document.count({
+      where: { caseId, docType: DRAFT_AGREEMENT_DOC_TYPE, status: 'CLEAN' },
+    });
+  }
+
+  /**
+   * The stage-row patch that opens a review stage. Legal on a manually signed agreement waits
+   * (`awaiting_draft`) until the proposer uploads and sends the draft agreement.
+   */
+  private openStagePatch(stage: string, legalWaits: boolean, at: Date) {
+    return stage === 'legal' && legalWaits
+      ? { status: AWAITING_DRAFT, decision: null, enteredAt: at }
+      : { status: 'pending', enteredAt: at };
+  }
+
+  /**
+   * The proposer sends the draft vendor agreement to Legal: Legal's review opens once at least
+   * one clean draft is on the case.
+   */
+  /**
+   * Legal asks for corrections to the agreement (comment required). When the proposer uploaded a
+   * draft agreement (manual signature), only the draft goes back: Legal waits again until a
+   * corrected draft is sent, and every other review carries on. Otherwise this is a normal
+   * send-back to the proposer.
+   */
+  async legalCorrection(actor: AuthUser, id: string, note: string) {
+    const remark = note?.trim();
+    if (!remark) throw new BadRequestException('Say what needs correcting in the agreement.');
+    const c = await this.prisma.case.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        ref: true,
+        stage: true,
+        onHold: true,
+        createdById: true,
+        onBehalfOfId: true,
+        general: { select: { agreementMode: true, legalName: true } },
+      },
+    });
+    if (!c) throw new NotFoundException('Case not found.');
+    if (!actor.roles.includes('legal') && !actor.permissions.has(PERMISSIONS.WorkflowManage)) {
+      throw new ForbiddenException('Only the Legal reviewer can act on this stage.');
+    }
+    const [legal, drafts] = await Promise.all([
+      this.readStage(id, 'legal'),
+      this.draftAgreementCount(id),
+    ]);
+    if (c.general?.agreementMode !== 'manual' || !drafts) {
+      return this.stageDecision(actor, id, 'legal', 'sendback', remark);
+    }
+    if (legal?.status !== 'pending' || c.stage !== 'review' || c.onHold) {
+      throw new BadRequestException('This stage is not awaiting your review.');
+    }
+    await this.writeStage(id, 'legal', {
+      status: AWAITING_DRAFT,
+      decision: 'correction',
+      remark,
+      actionedById: actor.id,
+      completedAt: new Date(),
+    });
+    await this.prisma.caseActivity.create({
+      data: {
+        id: newId(),
+        caseId: id,
+        actorId: actor.id,
+        action: 'legal_correction',
+        fromStage: 'legal',
+        toStage: 'review',
+        note: remark,
+      },
+    });
+    await this.audit.append({
+      action: 'case.legal_correction',
+      entityType: 'Case',
+      entityId: id,
+      actorId: actor.id,
+      detail: { ref: c.ref },
+    });
+    for (const owner of caseOwnerIds(c)) {
+      await this.notifications
+        .notify(
+          owner,
+          'agreement.correction',
+          `Legal asked for corrections to the draft agreement for ${c.ref}.`,
+          `/cases/${id}#draft-agreement`,
+        )
+        .catch(() => undefined);
+    }
+    return { ok: true, phase: 'review', ref: c.ref };
+  }
+
+  async submitDraftAgreement(actor: AuthUser, id: string) {
+    const c = await this.prisma.case.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        ref: true,
+        createdById: true,
+        onBehalfOfId: true,
+        general: { select: { legalName: true } },
+      },
+    });
+    if (!c) throw new NotFoundException('Case not found.');
+    const isAdmin = actor.permissions.has(PERMISSIONS.VendorReadAll);
+    if (!isCaseOwner(c, actor.id) && !isAdmin) {
+      throw new ForbiddenException(
+        'Only the proposer who raised this case can send its draft agreement.',
+      );
+    }
+    const legal = await this.readStage(id, 'legal');
+    if (legal?.status !== AWAITING_DRAFT) {
+      throw new BadRequestException('This case is not waiting for a draft agreement.');
+    }
+    if (!(await this.draftAgreementCount(id))) {
+      throw new BadRequestException(
+        'Upload the draft vendor agreement before sending it to Legal.',
+      );
+    }
+    // A corrected draft re-opens Legal fresh; Legal's earlier comment stays in the activity log.
+    await this.writeStage(id, 'legal', {
+      status: 'pending',
+      decision: null,
+      remark: null,
+      enteredAt: new Date(),
+    });
+    await this.prisma.caseActivity.create({
+      data: {
+        id: newId(),
+        caseId: id,
+        actorId: actor.id,
+        action: 'draft_agreement_submitted',
+        toStage: 'legal',
+        note: 'Draft agreement sent to Legal for approval.',
+      },
+    });
+    await this.audit.append({
+      action: 'case.draft_agreement_submit',
+      entityType: 'Case',
+      entityId: id,
+      actorId: actor.id,
+      detail: { ref: c.ref },
+    });
+    return { ok: true, ref: c.ref };
   }
 
   /** Manual KYC route: at least one supporting document, scanned clean, is on the case. */
@@ -1142,33 +1340,36 @@ export class CasesService {
       }),
     );
 
-    const auditWritten = this.audit.append(
-      {
-        action: 'case.create',
-        entityType: 'Case',
-        entityId: id,
-        actorId: actor.id,
-        detail: {
-          ref,
-          tier,
-          category: input.categoryKey,
-          duplicateFlags: duplicates.length,
-          infosecRequired,
-          approvalLevels,
-          teamOverridden: teamRow.overriddenFields,
-          ...(onBehalfOfId ? { onBehalfOf: proposer.email } : {}),
-        },
-      },
-      { after: caseCreated },
-    );
-    auditWritten.catch(() => undefined); // surfaced below if the case itself succeeded
     await caseCreated;
+    // The audit entry lists every field entered (old → new, sensitive values masked).
+    const auditWritten = this.recordTrail(actor, id, 'case.create', {
+      ref,
+      tier,
+      category: input.categoryKey,
+      duplicateFlags: duplicates.length,
+      infosecRequired,
+      approvalLevels,
+      teamOverridden: teamRow.overriddenFields,
+      ...(onBehalfOfId ? { onBehalfOf: proposer.email } : {}),
+      to: 'review',
+    });
 
     // Phase C — open each active parallel stage, seed the (gated) SAP row, and persist the
     // PAN/GST/bank/MSME responses shown on the form, in parallel with finishing the audit entry.
     const openedAt = new Date();
     await Promise.all([
-      ...stages.map((s) => this.writeStage(id, s, { status: 'pending', enteredAt: openedAt })),
+      ...stages.map((s) =>
+        this.writeStage(
+          id,
+          s,
+          this.openStagePatch(
+            s,
+            input.agreementMode === 'manual' &&
+              (!categoryIsForeign(input.categoryKey) || input.signAgreement === 'yes'),
+            openedAt,
+          ),
+        ),
+      ),
       ...approvalLevels.map((l) => this.writeStage(id, l, { status: 'waiting' })),
       this.writeStage(id, SAP_STAGE, { status: 'waiting' }),
       this.captureResponses(id, actor, {
@@ -1192,6 +1393,14 @@ export class CasesService {
   }
 
   /** The parallel review stages that are active for a case (InfoSec when flagged; no FCU abroad). */
+  /** The case's sequential steps after the parallel reviews: its approval levels, then Operation. */
+  private sequenceFor(c: { approvalLevels: string[]; categoryKey: string }): SequentialStage[] {
+    return stageSequence(
+      normaliseApprovalLevels(c.approvalLevels),
+      categoryIsForeign(c.categoryKey),
+    );
+  }
+
   private activeStagesFor(c: { infosecRequired: boolean; categoryKey: string }): ReviewStage[] {
     return activeReviewStages(c.infosecRequired, categoryIsForeign(c.categoryKey));
   }
@@ -1239,6 +1448,55 @@ export class CasesService {
    * when it uses none. An approval level acts the same way once it is current; approving it moves
    * the case to its next level, then to SAP. `extra.agreement` is stored for Legal.
    */
+  /**
+   * FCU approval: the address checks come from whoever conducted them. Handed to an agency, the
+   * agency must have handed the case back and its answers are used (never the browser's); done
+   * in-house, each "Yes" needs a proof document. Records the process owner, dates and answers.
+   */
+  private async settleFcuChecks(actor: AuthUser, caseId: string, fcu: FcuFindings) {
+    const row = await this.prisma.caseFcu.findUnique({ where: { caseId } });
+    if (!row) throw new NotFoundException('This case has no FCU review.');
+    if (fcu.conductedBy === 'agency') {
+      if (row.conductedBy !== 'agency' || row.agencyStatus !== 'submitted') {
+        throw new BadRequestException('The FCU vendor has not handed the address checks back yet.');
+      }
+      fcu.residentialAddressCheck = row.residentialCheck === true;
+      fcu.officeAddressCheck = row.officeCheck === true;
+    } else {
+      const counts = await this.prisma.document.groupBy({
+        by: ['docType'],
+        where: {
+          caseId,
+          docType: { in: [FCU_RESIDENTIAL_PROOF_DOC_TYPE, FCU_OFFICE_PROOF_DOC_TYPE] },
+          status: 'CLEAN',
+        },
+        _count: { _all: true },
+      });
+      const has = (t: string) => counts.some((c) => c.docType === t && c._count._all > 0);
+      if (fcu.residentialAddressCheck && !has(FCU_RESIDENTIAL_PROOF_DOC_TYPE)) {
+        throw new BadRequestException(
+          'Upload a supporting document for the residential address check.',
+        );
+      }
+      if (fcu.officeAddressCheck && !has(FCU_OFFICE_PROOF_DOC_TYPE)) {
+        throw new BadRequestException('Upload a supporting document for the office address check.');
+      }
+    }
+    await this.prisma.caseFcu.update({
+      where: { caseId },
+      data: {
+        processOwnerId: row.processOwnerId ?? actor.id,
+        initiatedOn: new Date(`${fcu.initiatedOn}T00:00:00.000Z`),
+        conductedBy: fcu.conductedBy,
+        residentialCheck: fcu.residentialAddressCheck,
+        officeCheck: fcu.officeAddressCheck,
+        ...(fcu.conductedBy === 'inhouse'
+          ? { agencyId: null, agencyStatus: null, handoffOn: null }
+          : {}),
+      },
+    });
+  }
+
   async stageDecision(
     actor: AuthUser,
     id: string,
@@ -1247,7 +1505,8 @@ export class CasesService {
     note?: string,
     extra?: { agreement?: string; fcu?: FcuFindings },
   ) {
-    const isLevel = isApprovalLevel(stageKey);
+    // Approval levels and Operation run one after another; the rest are parallel reviews.
+    const isLevel = isSequentialStage(stageKey);
     if (!isLevel && !REVIEW_STAGES.includes(stageKey)) {
       throw new BadRequestException('Unknown review stage.');
     }
@@ -1281,11 +1540,11 @@ export class CasesService {
       );
     }
     const active = this.activeStagesFor(c);
-    const levels = normaliseApprovalLevels(c.approvalLevels);
+    const levels = this.sequenceFor(c);
     if (isLevel ? !levels.includes(stageKey) : !active.includes(stageKey as ReviewStage)) {
       throw new BadRequestException('This stage is not part of this case’s review.');
     }
-    // Approval levels run one after another: only the level the case is on can act.
+    // Sequential steps run one after another: only the step the case is on can act.
     if (!current || current.status !== 'pending' || (isLevel && c.stage !== stageKey)) {
       throw new BadRequestException('This stage is not awaiting your review.');
     }
@@ -1304,6 +1563,7 @@ export class CasesService {
           'Upload the final FCU due-diligence report before approving.',
         );
       }
+      await this.settleFcuChecks(actor, id, extra.fcu);
     }
 
     const status =
@@ -1366,7 +1626,7 @@ export class CasesService {
       }
     }
     // The stage the case moves into (an approval level or SAP) opens for its owner.
-    const opens = phase !== c.stage && (phase === SAP_STAGE || isApprovalLevel(phase));
+    const opens = phase !== c.stage && (phase === SAP_STAGE || isSequentialStage(phase));
 
     // Move the case, open the SAP row (if now due) and write the audit entry together; the audit
     // transaction starts alongside and is committed only once the case update succeeds.
@@ -1382,7 +1642,7 @@ export class CasesService {
         entityType: 'Case',
         entityId: id,
         actorId: actor.id,
-        detail: { ref: c.ref, stage: stageKey, decision, phase },
+        detail: { ref: c.ref, stage: stageKey, decision, phase, remark: note?.trim() || undefined },
       },
       { after: caseUpdated },
     );
@@ -1474,7 +1734,7 @@ export class CasesService {
       entityType: 'Case',
       entityId: id,
       actorId: actor.id,
-      detail: { ref: c.ref, decision },
+      detail: { ref: c.ref, decision, phase, remark: note?.trim() || undefined },
     });
     return { ok: true, phase };
   }
@@ -1656,8 +1916,9 @@ export class CasesService {
         }
         const sap = await this.readStage(id, SAP_STAGE);
         const after = await this.stageStatuses(id, active);
-        // Approval levels: a rejected level reopens; the case resumes at the first one not approved.
-        const levels = normaliseApprovalLevels(c.approvalLevels);
+        // Sequential steps (levels, Operation): a rejected one reopens; the case resumes at the first
+        // one not approved.
+        const levels = this.sequenceFor(c);
         const levelRows = await Promise.all(levels.map((l) => this.readStage(id, l)));
         const resumeLevel = levels.find((_, i) => levelRows[i]?.status !== 'approved');
         let phase: string = 'review';
@@ -1995,21 +2256,57 @@ export class CasesService {
     // Decide which stages to (re)open. A fresh draft opens the whole active set; otherwise only the
     // stages that were sent back, plus any newly-active stage with no row yet (e.g. InfoSec toggled on).
     const isDraft = c.stage === 'draft';
-    if (isDraft && !foreign) {
-      if (input.kycMode === 'manual') await this.assertManualKycDocs(id);
-      else await this.assertDigiKycDone(id);
-    }
+    // The sequential steps (approval levels, then Operation) a send-back can come from.
+    const caseLevels = stageSequence(normaliseApprovalLevels(c.approvalLevels), foreign);
+    const unmasked = (v?: string) => (v && !v.includes('•') ? v : null);
+
+    // Every check and lookup below is independent, so they run together: each one is a database
+    // round trip, and with a remote database running them one by one made submitting slow.
+    const [, category, , , draftDocs, stageRows, duplicates, proposer] = await Promise.all([
+      isDraft && !foreign
+        ? input.kycMode === 'manual'
+          ? this.assertManualKycDocs(id)
+          : this.assertDigiKycDone(id)
+        : null,
+      this.categories.get(input.categoryKey),
+      this.assertSubCategory(input),
+      this.assertPersonPhoto(id, input.constitution),
+      // Agreement signed manually: Legal waits until the proposer sends a draft agreement.
+      input.agreementMode === 'manual' && (!foreign || input.signAgreement === 'yes')
+        ? this.draftAgreementCount(id)
+        : null,
+      isDraft
+        ? null
+        : Promise.all([
+            Promise.all(active.map((s) => this.readStage(id, s))),
+            Promise.all(caseLevels.map((l) => this.readStage(id, l))),
+          ]),
+      // First submission of a draft runs duplicate detection, as create() does for a new case.
+      isDraft
+        ? this.detectDuplicates(
+            {
+              pan: unmasked(input.pan) ? this.blind.index(input.pan as string) : null,
+              gstin: input.gstin ? this.blind.index(input.gstin) : null,
+              bank: unmasked(input.bankAccount)
+                ? this.blind.index(input.bankAccount as string)
+                : null,
+              email: input.contactEmail,
+              phone: input.contactPhone,
+            },
+            id,
+          )
+        : [],
+      // Keep the case's proposer unless the form chose a different one.
+      this.team.proposerFor(actor, input.proposerId ?? c.onBehalfOfId ?? c.createdById),
+    ]);
+
     const reopen: ReviewStage[] = [];
     // An approval level that sent the case back; on resubmit the case returns straight to it.
-    let returnToLevel: ApprovalLevel | undefined;
+    let returnToLevel: SequentialStage | undefined;
     if (isDraft) {
       reopen.push(...active);
     } else {
-      const caseLevels = normaliseApprovalLevels(c.approvalLevels);
-      const [rows, levelRows] = await Promise.all([
-        Promise.all(active.map((s) => this.readStage(id, s))),
-        Promise.all(caseLevels.map((l) => this.readStage(id, l))),
-      ]);
+      const [rows, levelRows] = stageRows!;
       active.forEach((s, i) => {
         const row = rows[i];
         if (!row || row.status === 'sent_back') reopen.push(s);
@@ -2020,13 +2317,11 @@ export class CasesService {
       }
     }
 
-    const [category] = await Promise.all([
-      this.categories.get(input.categoryKey),
-      this.assertSubCategory(input),
-    ]);
     this.assertOffered(category, c.categoryKey);
-    await this.assertPersonPhoto(id, input.constitution);
-    const def = await this.workflows.publishedDefinition(category.workflowKey);
+    const [def, teamRow] = await Promise.all([
+      this.workflows.publishedDefinition(category.workflowKey),
+      this.team.resolve(proposer, input.teamOverrides),
+    ]);
     // First submission takes the category's approval levels; a resubmitted case keeps its own.
     const approvalLevels = isDraft
       ? normaliseApprovalLevels(category.approvalLevels)
@@ -2037,24 +2332,9 @@ export class CasesService {
     const tier = risk.tier;
 
     // First submission of a draft does what create() does for a new case: due-diligence checklist,
-    // duplicate detection and the `case.create` audit event.
+    // duplicate detection (above) and the `case.create` audit event.
     const pack = isDraft
       ? dueDiligencePack(risk, this.riskInputFrom(input, category.enhancedDueDiligence))
-      : [];
-    const unmasked = (v?: string) => (v && !v.includes('\u2022') ? v : null);
-    const duplicates = isDraft
-      ? await this.detectDuplicates(
-          {
-            pan: unmasked(input.pan) ? this.blind.index(input.pan as string) : null,
-            gstin: input.gstin ? this.blind.index(input.gstin) : null,
-            bank: unmasked(input.bankAccount)
-              ? this.blind.index(input.bankAccount as string)
-              : null,
-            email: input.contactEmail,
-            phone: input.contactPhone,
-          },
-          id,
-        )
       : [];
 
     // Sensitive identifiers (PAN / bank / signatory PAN) are only rewritten when a fresh, unmasked
@@ -2123,14 +2403,10 @@ export class CasesService {
       general.signatoryPanBlindIndex = this.blind.index(input.signatoryPan as string);
     }
 
-    // Keep the case's proposer unless the form chose a different one.
-    const proposer = await this.team.proposerFor(
-      actor,
-      input.proposerId ?? c.onBehalfOfId ?? c.createdById,
-    );
-    const teamRow = await this.team.resolve(proposer, input.teamOverrides);
+    const partnerRows = await this.buildPartnerRows(input.partners, input.constitution);
 
     // The case may have been created before case_general existed; upsert to be safe.
+    // Child lists use createMany: one INSERT per list instead of one per row.
     await this.prisma.case.update({
       where: { id },
       data: {
@@ -2149,23 +2425,25 @@ export class CasesService {
           ? {
               submittedAt: new Date(),
               checklist: {
-                create: pack.map((it) => ({
-                  id: newId(),
-                  itemId: it.id,
-                  label: it.label,
-                  role: it.role,
-                })),
+                createMany: {
+                  data: pack.map((it) => ({
+                    id: newId(),
+                    itemId: it.id,
+                    label: it.label,
+                    role: it.role,
+                  })),
+                },
               },
             }
           : {}),
-        partners: {
+        partners: { deleteMany: {}, createMany: { data: partnerRows } },
+        vendorReferences: {
           deleteMany: {},
-          create: await this.buildPartnerRows(input.partners, input.constitution),
+          createMany: { data: this.buildReferenceRows(input.references) },
         },
-        vendorReferences: { deleteMany: {}, create: this.buildReferenceRows(input.references) },
         rcLimits: {
           deleteMany: {},
-          create: this.buildRcLimitRows(input.rcLimits, input.categoryKey),
+          createMany: { data: this.buildRcLimitRows(input.rcLimits, input.categoryKey) },
         },
         ...(teamRow
           ? {
@@ -2200,7 +2478,9 @@ export class CasesService {
     // Reopen the chosen stages for review; ensure a (gated) SAP row exists.
     const reopenedAt = new Date();
     await Promise.all([
-      ...reopen.map((s) => this.writeStage(id, s, { status: 'pending', enteredAt: reopenedAt })),
+      ...reopen.map((s) =>
+        this.writeStage(id, s, this.openStagePatch(s, draftDocs === 0, reopenedAt)),
+      ),
       // A fresh submission seeds its approval levels; a level that sent the case back reopens.
       ...(isDraft ? approvalLevels.map((l) => this.writeStage(id, l, { status: 'waiting' })) : []),
       ...(returnToLevel
@@ -2219,12 +2499,12 @@ export class CasesService {
         bankAccount: isMasked(input.bankAccount) ? null : input.bankAccount,
         ifsc: input.ifsc,
       }),
-      this.audit.append({
-        action: isDraft ? 'case.create' : 'case.update',
-        entityType: 'Case',
-        entityId: id,
-        actorId: actor.id,
-        detail: isDraft
+      // The audit entry carries every field changed since the last recorded save (old → new).
+      this.recordTrail(
+        actor,
+        id,
+        isDraft ? 'case.create' : 'case.update',
+        isDraft
           ? {
               ref: c.ref,
               tier,
@@ -2232,14 +2512,18 @@ export class CasesService {
               duplicateFlags: duplicates.length,
               infosecRequired,
               teamOverridden: teamRow.overriddenFields,
+              from: c.stage,
+              to: nextStage,
             }
           : {
               ref: c.ref,
               tier,
               reopened: [...reopen, ...(returnToLevel ? [returnToLevel] : [])],
               infosecRequired,
+              from: c.stage,
+              to: nextStage,
             },
-      }),
+      ),
     ]);
     return {
       id,
@@ -2254,6 +2538,197 @@ export class CasesService {
     };
   }
 
+  // ---------- field-level audit trail ----------
+
+  /** Decrypt a stored value; an unreadable or empty one reads as blank. */
+  private async plain(stored?: string | null): Promise<string> {
+    if (!stored) return '';
+    try {
+      return await this.crypto.decryptFromString(stored);
+    } catch {
+      return '';
+    }
+  }
+
+  /** The case's details now (decrypted), plus the snapshot last recorded in the audit trail. */
+  private async trailState(
+    id: string,
+  ): Promise<{ next: TrailSnapshot; prev: TrailSnapshot | null }> {
+    const c = await this.prisma.case.findUnique({
+      where: { id },
+      relationLoadStrategy: 'join',
+      select: {
+        categoryKey: true,
+        subCategoryKey: true,
+        trailSnapshotEnc: true,
+        general: true,
+        partners: { orderBy: { position: 'asc' } },
+        vendorReferences: { orderBy: { position: 'asc' } },
+        rcLimits: { orderBy: { position: 'asc' } },
+        teamStructure: true,
+      },
+    });
+    if (!c) throw new NotFoundException('Case not found.');
+    const g = c.general;
+    const [category, subNames, pan, bankAccount, signatoryPan, partners, prevRaw] =
+      await Promise.all([
+        this.categories
+          .get(c.categoryKey)
+          .then((cat) => cat.name)
+          .catch(() => c.categoryKey),
+        this.subCategoryNames.get('all', async () => {
+          const subs = await this.prisma.vendorSubCategory.findMany({
+            select: { key: true, name: true },
+          });
+          return new Map(subs.map((s) => [s.key, s.name]));
+        }),
+        this.plain(g?.panEnc),
+        this.plain(g?.bankAccountEnc),
+        this.plain(g?.signatoryPanEnc),
+        Promise.all(
+          c.partners.map(async (p) => ({
+            role: p.role,
+            values: {
+              name: p.name,
+              gender: p.gender,
+              fatherName: p.fatherName,
+              maritalStatus: p.maritalStatus,
+              spouseName: p.spouseName,
+              pincode: p.pincode,
+              dob: await this.plain(p.dobEnc),
+              pan: await this.plain(p.panEnc),
+              address: await this.plain(p.residenceAddressEnc),
+              mobile: await this.plain(p.mobileEnc),
+              residencePhone: await this.plain(p.residencePhoneEnc),
+              contact: await this.plain(p.contactEnc),
+              officeAddress: await this.plain(p.officeAddressEnc),
+            },
+          })),
+        ),
+        this.plain(c.trailSnapshotEnc),
+      ]);
+    const next = buildTrailSnapshot({
+      category,
+      subCategory: c.subCategoryKey ? (subNames.get(c.subCategoryKey) ?? c.subCategoryKey) : null,
+      general: g ? { ...g, pan, bankAccount, signatoryPan } : null,
+      partners,
+      references: c.vendorReferences,
+      rcLimits: c.rcLimits,
+      team: c.teamStructure,
+    });
+    let prev: TrailSnapshot | null = null;
+    if (prevRaw) {
+      try {
+        prev = JSON.parse(prevRaw) as TrailSnapshot;
+      } catch {
+        prev = null;
+      }
+    }
+    return { next, prev };
+  }
+
+  /**
+   * Record a save / submit / resubmit in the hash-chained audit log, with every field that changed
+   * since the last recorded one (old → new, sensitive values masked). The new state is kept
+   * (encrypted) as the baseline for the next record. Autosaves are not recorded on their own: their
+   * edits show up in the next recorded save or submit.
+   */
+  private async recordTrail(
+    actor: AuthUser,
+    id: string,
+    action: string,
+    detail: Record<string, unknown>,
+  ): Promise<void> {
+    const { next, prev } = await this.trailState(id);
+    const changes = diffTrailSnapshots(prev ?? {}, next);
+    await Promise.all([
+      this.prisma.case.update({
+        where: { id },
+        data: { trailSnapshotEnc: await this.crypto.encryptToString(JSON.stringify(next)) },
+      }),
+      this.audit.append({
+        action,
+        entityType: 'Case',
+        entityId: id,
+        actorId: actor.id,
+        detail: { ...detail, changes, ...(prev ? {} : { firstRecord: true }) },
+      }),
+    ]);
+  }
+
+  /** Record an explicit "Save draft" click (autosaves are not recorded on their own). */
+  async recordDraftSave(actor: AuthUser, id: string) {
+    const c = await this.ownDraft(actor, id);
+    await this.recordTrail(actor, id, 'case.draft_save', { ref: c.ref });
+  }
+
+  /**
+   * The case's complete audit trail, newest first: who did what and when, the button used, stage
+   * moves, remarks, files, and each changed field's old and new value. Readable by anyone who can
+   * see the case; network details (IP, browser) only with the audit-log permission.
+   */
+  async auditTrail(actor: AuthUser, id: string) {
+    const c = await this.prisma.case.findUnique({
+      where: { id },
+      select: { id: true, stage: true, createdById: true, onBehalfOfId: true, assigneeId: true },
+    });
+    if (!c || (c.stage === 'draft' && !isCaseOwner(c, actor.id))) {
+      throw new NotFoundException('Case not found.');
+    }
+    this.assertCanSee(actor, c);
+    const rows = await this.prisma.auditLog.findMany({
+      where: {
+        OR: [
+          { entityType: 'Case', entityId: id },
+          { entityType: 'Document', detail: { path: ['caseId'], equals: id } },
+        ],
+      },
+      orderBy: { seq: 'desc' },
+      take: 1000,
+    });
+    const actorIds = [...new Set(rows.map((r) => r.actorId).filter((x): x is string => !!x))];
+    const docIds = rows
+      .filter((r) => r.entityType === 'Document' && r.entityId)
+      .map((r) => r.entityId!);
+    const [users, docs] = await Promise.all([
+      actorIds.length
+        ? this.prisma.user.findMany({
+            where: { id: { in: actorIds } },
+            select: { id: true, name: true, email: true },
+          })
+        : [],
+      docIds.length
+        ? this.prisma.document.findMany({
+            where: { id: { in: docIds } },
+            select: { id: true, filename: true, docType: true },
+          })
+        : [],
+    ]);
+    const userById = new Map(users.map((u) => [u.id, u]));
+    const docById = new Map(docs.map((d) => [d.id, d]));
+    const showNetwork = actor.permissions.has(PERMISSIONS.AuditRead);
+    return rows.map((r) => {
+      const detail = (r.detail ?? {}) as Record<string, unknown>;
+      const u = r.actorId ? userById.get(r.actorId) : undefined;
+      const doc = r.entityType === 'Document' && r.entityId ? docById.get(r.entityId) : undefined;
+      return {
+        id: r.id,
+        at: r.at.toISOString(),
+        action: r.action,
+        outcome: r.outcome,
+        actor: u
+          ? { name: u.name, email: u.email }
+          : r.actorId
+            ? { name: 'Unknown user', email: null }
+            : null,
+        actorRole: r.actorRole,
+        detail,
+        file: doc ? { name: doc.filename, docType: doc.docType } : null,
+        ...(showNetwork ? { ip: r.ip, userAgent: r.userAgent } : {}),
+      };
+    });
+  }
+
   async list(
     actor: AuthUser,
     filters: {
@@ -2263,6 +2738,8 @@ export class CasesService {
       queue?: string;
       ref?: string;
       status?: string;
+      /** Only cases raised on or after this date. */
+      from?: Date;
     },
   ) {
     const where: Record<string, unknown> = {
@@ -2276,12 +2753,11 @@ export class CasesService {
       const rel: Record<string, string> = {
         infosec: 'infosecStage',
         fcu: 'fcuStage',
-        operation: 'operationStage',
         legal: 'legalStage',
       };
       const relKey = rel[filters.queue];
-      if (filters.queue === 'sap' || isApprovalLevel(filters.queue)) {
-        // SAP and the approval levels are sequential: the case's stage says whose turn it is.
+      if (filters.queue === 'sap' || isSequentialStage(filters.queue)) {
+        // SAP, the approval levels and Operation are sequential: the case's stage says whose turn.
         where.stage = filters.queue;
       } else if (relKey) {
         where[relKey] = { status: 'pending' };
@@ -2300,6 +2776,26 @@ export class CasesService {
     else if (filters.status === 'closed') and.push({ stage: { in: ['approved', 'rejected'] } });
     else if (filters.status === 'cancelled') and.push({ stage: 'cancelled' });
     if (filters.tier) where.tier = filters.tier;
+    if (filters.from) and.push({ createdAt: { gte: filters.from } });
+    // A reviewer's case list holds only what still needs them: cases waiting on one of their
+    // stages, plus any they raised themselves. Once they act, the case drops off. Administrators
+    // and auditors keep the full view; an explicit ?queue= already narrows the list.
+    const reviewerStages = this.reviewerStages(actor);
+    if (!filters.queue && reviewerStages.length) {
+      const rel: Record<string, string> = {
+        infosec: 'infosecStage',
+        fcu: 'fcuStage',
+        legal: 'legalStage',
+      };
+      and.push({
+        OR: [
+          ...ownedBy(actor.id),
+          ...reviewerStages.map((r) =>
+            rel[r] ? { stage: 'review', [rel[r]]: { status: 'pending' } } : { stage: r },
+          ),
+        ],
+      });
+    }
     // Case ID filter: partial, case-insensitive match on the reference (e.g. "0004" or "vom-2026").
     const refQuery = filters.ref?.trim().slice(0, 40);
     if (refQuery) where.ref = { contains: likeEscape(refQuery), mode: 'insensitive' };
@@ -2316,9 +2812,18 @@ export class CasesService {
         return new Map(subs.map((s) => [s.key, s.name]));
       }),
     ]);
-    // Flatten legalName and resolve the sub-category's display name for the list.
-    return rows.map(({ general, ...r }) => ({
+    // Flatten legalName and resolve the sub-category's display name for the list. `canManage`:
+    // this user may cancel, reopen or delete the case (its proposer, or an administrator); the
+    // server checks the same again on every action.
+    const isAdmin = actor.permissions.has(PERMISSIONS.WorkflowManage);
+    return rows.map(({ general, onBehalfOfId, legalStage, agreement, ...r }) => ({
       ...r,
+      // The proposer still has to upload and send the draft agreement before Legal can review.
+      draftAgreementDue: r.stage === 'review' && legalStage?.status === AWAITING_DRAFT,
+      // Legal approved a manually signed agreement: the proposer uploads the signed copy.
+      signedAgreementDue:
+        agreement?.status === 'awaiting_upload' && !CLOSED_STAGES.includes(r.stage),
+      canManage: isAdmin || isCaseOwner({ ...r, onBehalfOfId }, actor.id),
       legalName: general?.legalName ?? '',
       tradeName: general?.tradeName || general?.legalName || '',
       subCategoryName: r.subCategoryKey ? (names.get(r.subCategoryKey) ?? null) : null,
@@ -2343,8 +2848,11 @@ export class CasesService {
         dueAt: true,
         assigneeId: true,
         createdById: true,
+        onBehalfOfId: true,
         createdAt: true,
         general: { select: { legalName: true, tradeName: true } },
+        legalStage: { select: { status: true } },
+        agreement: { select: { status: true } },
       },
     });
   }
@@ -2471,7 +2979,7 @@ export class CasesService {
       entityType: 'Case',
       entityId: id,
       actorId: actor.id,
-      detail: { from: c.stage, to: toStage, note: note ? 'provided' : undefined },
+      detail: { from: c.stage, to: toStage, remark: note?.trim() || undefined },
     });
 
     // On activation: push to ERP (idempotent stub) and notify the proposer.
@@ -2504,6 +3012,7 @@ export class CasesService {
       entityType: 'Case',
       entityId: id,
       actorId: actor.id,
+      detail: { comment: body.slice(0, 1000) },
     });
     return comment;
   }
@@ -2532,16 +3041,17 @@ export class CasesService {
     });
     if (!c) throw new NotFoundException('Case not found.');
     this.assertCanSee(actor, c);
-    await this.prisma.caseChecklistItem.update({
+    const item = await this.prisma.caseChecklistItem.update({
       where: { caseId_itemId: { caseId: id, itemId } },
       data: { done, doneById: done ? actor.id : null, doneAt: done ? new Date() : null },
+      select: { label: true },
     });
     await this.audit.append({
       action: 'case.checklist',
       entityType: 'Case',
       entityId: id,
       actorId: actor.id,
-      detail: { itemId, done },
+      detail: { itemId, item: item.label, done },
     });
     return { itemId, done };
   }

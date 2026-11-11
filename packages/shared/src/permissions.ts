@@ -47,6 +47,9 @@ export const PERMISSIONS = {
 
   // KYC & risk checks on the authorised signatory (Digi KYC, Hunter, IXSite, CRIF / CIBIL)
   KycInitiate: 'kyc:initiate',
+
+  // FCU field-verification agencies: answer the address checks on the cases handed to them
+  FcuAgencyWork: 'fcu_agency:work',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

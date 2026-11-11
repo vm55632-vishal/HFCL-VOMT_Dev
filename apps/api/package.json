@@ -17,7 +17,9 @@
     "prisma:deploy": "prisma migrate deploy",
     "prisma:seed": "ts-node prisma/seed.ts",
     "check:isolation": "ts-node scripts/check-entity-isolation.ts",
-    "check:levels": "ts-node scripts/check-approval-levels.ts"
+    "check:levels": "ts-node scripts/check-approval-levels.ts",
+    "check:draft-agreement": "ts-node scripts/check-draft-agreement.ts",
+    "check:agreement": "ts-node scripts/check-agreement.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

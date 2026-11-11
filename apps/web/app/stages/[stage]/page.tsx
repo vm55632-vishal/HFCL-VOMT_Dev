@@ -2,7 +2,7 @@
 import Link from 'next/link';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { apiFetch, ApiError } from '../../../lib/api';
 
 interface CaseRow {
@@ -29,7 +29,8 @@ const STAGE_LABELS: Record<string, string> = {
 const STAGE_BLURB: Record<string, string> = {
   infosec: 'Cases needing IT / network / application / PII access, awaiting your security review.',
   fcu: 'Submitted cases awaiting your fraud-control review.',
-  operation: 'Submitted cases awaiting your operations review.',
+  operation:
+    'Cases whose reviews and approvals are done, awaiting your operations check before SAP.',
   legal: 'Submitted cases awaiting your legal review and agreement drafting.',
   l1: 'Cases whose reviews are complete, awaiting your L1 approval.',
   l2: 'Cases awaiting your L2 approval (after L1, where the category uses it).',
@@ -42,6 +43,16 @@ export default function StageQueue() {
   const [rows, setRows] = useState<CaseRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const label = STAGE_LABELS[stage] ?? stage;
+  // Set when a reviewer has just decided a case and been sent back here.
+  const params = useSearchParams();
+  const doneRef = params.get('done');
+  const decision = params.get('decision');
+  const doneText =
+    doneRef && decision
+      ? `${doneRef} ${
+          decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'sent back'
+        }.`
+      : null;
 
   const load = useCallback(async () => {
     try {
@@ -64,6 +75,14 @@ export default function StageQueue() {
           </p>
         </div>
       </div>
+      {doneText && (
+        <div
+          className={`rv-alert rv-alert--${decision === 'approve' ? 'info' : 'warn'}`}
+          role="status"
+        >
+          <span>{doneText}</span>
+        </div>
+      )}
       {msg && <p className="note">{msg}</p>}
 
       <section className="card">

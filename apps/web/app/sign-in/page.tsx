@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiFetch, oidcStartUrl } from '../../lib/api';
 import { getSupabase, supabaseAuthEnabled } from '../../lib/supabase';
+import { PageLoader } from '../../components/PageLoader';
 
 export default function SignIn() {
   const router = useRouter();
@@ -11,6 +12,13 @@ export default function SignIn() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // True from a successful sign-in until the dashboard replaces this page.
+  const [entering, setEntering] = useState(false);
+
+  // Fetch the dashboard's code while the user types, so it opens at once after sign-in.
+  useEffect(() => {
+    router.prefetch('/dashboard');
+  }, [router]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -28,16 +36,18 @@ export default function SignIn() {
           body: JSON.stringify({ email, password }),
         });
       }
+      // Keep the button busy and cover the page until the dashboard takes over.
+      setEntering(true);
       router.push('/dashboard');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed.');
-    } finally {
       setBusy(false);
     }
   }
 
   return (
     <main className="auth">
+      {entering && <PageLoader label="Signing you in…" />}
       <div className="auth__card">
         <div className="auth__head">
           <span className="brand-mark brand-mark--lg">VOP</span>

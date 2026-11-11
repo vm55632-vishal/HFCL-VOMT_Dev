@@ -168,3 +168,44 @@ export async function apiUpload<T = unknown>(path: string, form: FormData): Prom
 }
 
 export const oidcStartUrl = `${API_BASE}/auth/oidc/start`;
+
+/**
+ * Open a case document. A plain link can't carry the login token or the company header, so the
+ * file is fetched with them and shown from a local object URL: PDFs and images open in a new tab
+ * (view), anything else is saved. `url` is the API URL (with or without API_BASE).
+ */
+export async function openDocument(url: string, filename = 'document', download = false) {
+  const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
+  // Open the tab now, while the click still counts as a user action (pop-up blockers).
+  const tab = download ? null : window.open('', '_blank');
+  try {
+    const token = supabaseAuthEnabled ? await getAccessToken() : null;
+    const entity = getActiveEntity();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (entity) headers[ENTITY_HEADER] = entity;
+    const res = await fetch(`${API_BASE}${path}`, { credentials: 'include', headers });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new ApiError(res.status, body?.error ?? `Could not open the file (${res.status})`);
+    }
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const viewable = /^(application\/pdf|image\/)/.test(blob.type);
+    if (tab && viewable) {
+      tab.location.href = objectUrl;
+    } else {
+      tab?.close();
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+  } catch (err) {
+    tab?.close();
+    window.alert(err instanceof Error ? err.message : 'Could not open the file.');
+  }
+}

@@ -1,7 +1,7 @@
 /**
- * Approval levels (L1 -> L2 -> L3) against a real database: a case whose category uses L1 and L3
- * moves reviews -> L1 -> L3 -> SAP, only the current level's role can act, send-back and reject
- * behave, and the level queues list it at the right time.
+ * Sequential steps against a real database: a case whose category uses L1 and L3 moves
+ * parallel reviews -> L1 -> L3 -> Operation -> SAP, only the current step's role can act,
+ * send-back and reject behave, and the queues list it at the right time.
  *
  * Creates one temporary case (ref ZZLVL-1) and always deletes it again.
  * Run: corepack pnpm --filter @vop/api check:levels
@@ -66,7 +66,8 @@ async function main() {
   const stageOf = async (id: string) =>
     (await prisma.case.findUniqueOrThrow({ where: { id }, select: { stage: true } })).stage;
 
-  // Reviews: FCU / Legal approved, Operation still pending. Levels used: L1 and L3 (no L2).
+  // Parallel reviews: FCU approved, Legal still pending. Levels used: L1 and L3 (no L2). Operation
+  // is not a parallel review: it waits until the levels are done.
   const c = await prisma.case.create({
     data: {
       id: newId(),
@@ -83,8 +84,7 @@ async function main() {
       infosecRequired: false,
       approvalLevels: ['l1', 'l3'],
       fcuStage: { create: { id: newId(), status: 'approved' } },
-      legalStage: { create: { id: newId(), status: 'approved' } },
-      operationStage: { create: { id: newId(), status: 'pending' } },
+      legalStage: { create: { id: newId(), status: 'pending' } },
       l1Stage: { create: { id: newId(), status: 'waiting' } },
       l3Stage: { create: { id: newId(), status: 'waiting' } },
       sapStage: { create: { id: newId(), status: 'waiting' } },
@@ -98,7 +98,15 @@ async function main() {
         await as(() => err(() => svc.stageDecision(actor('l1'), c.id, 'l1', 'approve'))),
       ),
     );
-    await as(() => svc.stageDecision(actor('operation'), c.id, 'operation', 'approve'));
+    check(
+      'Operation cannot act during the parallel reviews',
+      /not awaiting/i.test(
+        await as(() =>
+          err(() => svc.stageDecision(actor('operation'), c.id, 'operation', 'approve')),
+        ),
+      ),
+    );
+    await as(() => svc.stageDecision(actor('legal'), c.id, 'legal', 'approve'));
     check('last review approved -> case moves to L1', (await stageOf(c.id)) === 'l1');
     check(
       'L1 row opened for its approver',
@@ -166,7 +174,23 @@ async function main() {
 
     await as(() => svc.stageDecision(actor('l3'), c.id, 'l3', 'approve'));
     check(
-      'L3 approved -> SAP confirmation opens',
+      'L3 approved -> Operation opens (before SAP)',
+      (await stageOf(c.id)) === 'operation' &&
+        (await prisma.caseOperation.findUnique({ where: { caseId: c.id } }))?.status === 'pending',
+    );
+    check(
+      'the case is in the Operation queue',
+      (await as(() => svc.list(actor('operation'), { queue: 'operation' }))).some(
+        (r) => r.id === c.id,
+      ),
+    );
+    check(
+      'SAP cannot confirm before Operation',
+      !(await as(() => svc.list(actor('sap'), { queue: 'sap' }))).some((r) => r.id === c.id),
+    );
+    await as(() => svc.stageDecision(actor('operation'), c.id, 'operation', 'approve'));
+    check(
+      'Operation approved -> SAP confirmation opens',
       (await stageOf(c.id)) === 'sap' &&
         (await prisma.caseSap.findUnique({ where: { caseId: c.id } }))?.status === 'pending',
     );

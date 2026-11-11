@@ -1,4 +1,5 @@
-import { Controller, Get, Module } from '@nestjs/common';
+import { Controller, Get, Module, Query } from '@nestjs/common';
+import { parseFrom } from '../common/period';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, type AuthUser } from '../auth/auth-user';
 import { StatsService } from './stats.service';
@@ -10,8 +11,8 @@ class StatsController {
 
   @Get('dashboard')
   @ApiOperation({ summary: 'Dashboard figures (scoped: own for proposers, all for reviewers)' })
-  dashboard(@CurrentUser() actor: AuthUser) {
-    return this.stats.dashboard(actor);
+  dashboard(@CurrentUser() actor: AuthUser, @Query('from') from?: string) {
+    return this.stats.dashboard(actor, parseFrom(from));
   }
 }
 

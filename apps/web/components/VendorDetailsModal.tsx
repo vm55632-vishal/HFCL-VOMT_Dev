@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { Icon } from './icons';
+import DocLink from './DocLink';
 import { useModalBehavior } from './useModalBehavior';
 import { Card, Field, Group, titleCase, toneOf, type VendorDetailsData } from './DetailParts';
 import { TEAM_GROUPS } from '../lib/team-structure';
@@ -553,9 +554,13 @@ export default function VendorDetailsModal({
                           {clean ? 'Verified' : d.status}
                         </span>
                         {d.href && (
-                          <a className="btn btn--sm btn--ghost" href={d.href}>
+                          <DocLink
+                            className="btn btn--sm btn--ghost"
+                            href={d.href}
+                            filename={d.filename}
+                          >
                             <Icon name="download" size={14} /> Download
-                          </a>
+                          </DocLink>
                         )}
                       </div>
                     );

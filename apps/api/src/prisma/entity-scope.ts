@@ -11,11 +11,12 @@
  */
 
 /** Models with their own `entityId` column. */
-export const ENTITY_MODELS = new Set(['Case', 'TeamStructureMaster', 'TeamDirectory']);
+export const ENTITY_MODELS = new Set(['Case', 'TeamStructureMaster', 'TeamDirectory', 'FcuAgency']);
 
 /** Models that belong to a case through a `case` relation. */
 export const CASE_OWNED_MODELS = new Set([
   'CaseActivity',
+  'CaseAgreement',
   'CaseChecklistItem',
   'CaseComment',
   'CaseDraft',

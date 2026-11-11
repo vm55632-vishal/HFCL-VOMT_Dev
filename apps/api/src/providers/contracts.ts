@@ -15,6 +15,7 @@ export const SCAN_PROVIDER = Symbol('ScanProvider');
 export const KEY_PROVIDER = Symbol('KeyProvider');
 export const VERIFICATION_PROVIDER = Symbol('VerificationProvider');
 export const KYC_PROVIDER = Symbol('KycProvider');
+export const ESIGN_PROVIDER = Symbol('ESignProvider');
 
 // --- Object storage ---
 export interface StorageProvider {
@@ -114,4 +115,40 @@ export interface KycProvider {
   start(check: KycCheckKey, subject: KycSubject): Promise<{ ref: string; link?: string }>;
   /** Current state of a started check. */
   poll(check: KycCheckKey, ref: string): Promise<KycCheckResult>;
+}
+
+// --- E-sign of the vendor agreement (three signers) ---
+export interface ESignInvitee {
+  /** Our own key for the signer (e.g. "vendor"); the provider echoes it back. */
+  key: string;
+  name: string;
+  email: string;
+}
+export interface ESignEnvelope {
+  /** The provider's id for the envelope. */
+  ref: string;
+  /** When the signing links stop working. */
+  expiresAt: Date;
+}
+export interface ESignStatus {
+  /** sent: still collecting signatures; completed: everyone signed. */
+  state: 'sent' | 'completed' | 'expired' | 'declined';
+  signers: { key: string; status: 'pending' | 'signed' | 'declined'; signedAt?: Date }[];
+}
+export interface ESignProvider {
+  readonly name: string;
+  /** Sends the agreement to every invitee, in order. */
+  send(input: {
+    caseRef: string;
+    title: string;
+    document?: { filename: string; content: Buffer };
+    invitees: ESignInvitee[];
+  }): Promise<ESignEnvelope>;
+  status(ref: string): Promise<ESignStatus>;
+  /** Emails the signing link again to the given invitees (who have not signed yet). */
+  remind(ref: string, keys: string[]): Promise<void>;
+  /** Cancels an envelope that is being replaced. */
+  void(ref: string): Promise<void>;
+  /** The signed agreement, once every invitee has signed. */
+  signedDocument(ref: string): Promise<{ filename: string; content: Buffer }>;
 }

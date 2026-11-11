@@ -102,6 +102,8 @@ model User {
   failedLoginCount   Int        @default(0) @map("failed_login_count")
   lockedUntil        DateTime?  @map("locked_until") @db.Timestamptz(6)
   lastLoginAt        DateTime?  @map("last_login_at") @db.Timestamptz(6)
+  /// The FCU vendor agency this user works for (users holding the fcu_vendor role).
+  fcuAgencyId        String?    @map("fcu_agency_id") @db.Char(26)
   createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -391,6 +393,8 @@ model Case {
   subCategoryKey  String? @map("sub_category_key")
   workflowKey     String  @map("workflow_key")
   workflowVersion Int     @map("workflow_version")
+  /// Encrypted JSON of the details as last recorded in the audit trail (old → new value diffs).
+  trailSnapshotEnc String? @map("trail_snapshot_enc")
 
   // workflow state
   stage        String
@@ -434,6 +438,7 @@ model Case {
   operationStage   CaseOperation?
   sapStage         CaseSap?
   legalStage       CaseLegal?
+  agreement        CaseAgreement?
   l1Stage          CaseL1?
   l2Stage          CaseL2?
   l3Stage          CaseL3?
@@ -731,12 +736,44 @@ model CaseFcu {
   enteredAt    DateTime? @map("entered_at") @db.Timestamptz(6)
   completedAt  DateTime? @map("completed_at") @db.Timestamptz(6)
   data         Json      @default("{}")
+  /// Who owns the FCU review (the FCU user who started it).
+  processOwnerId      String?   @map("process_owner_id") @db.Char(26)
+  initiatedOn         DateTime? @map("initiated_on") @db.Date
+  /// inhouse | agency
+  conductedBy         String?   @map("conducted_by")
+  agencyId            String?   @map("agency_id") @db.Char(26)
+  handoffOn           DateTime? @map("handoff_on") @db.Date
+  /// The vendor's state the checks were handed off for.
+  vendorState         String?   @map("vendor_state")
+  /// assigned | submitted (only when an agency conducts the checks)
+  agencyStatus        String?   @map("agency_status")
+  residentialCheck    Boolean?  @map("residential_check")
+  officeCheck         Boolean?  @map("office_check")
+  agencySubmittedAt   DateTime? @map("agency_submitted_at") @db.Timestamptz(6)
+  agencySubmittedById String?   @map("agency_submitted_by_id") @db.Char(26)
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
 
+  @@index([agencyId])
   @@map("case_fcu")
+}
+
+/// An outside FCU field-verification agency (per company). FCU can hand a case's address checks to
+/// it; the agency's users (role fcu_vendor) see only the cases handed to their agency.
+model FcuAgency {
+  id           String   @id @db.Char(26)
+  entityId     String   @map("entity_id") @db.Char(26)
+  name         String
+  contactEmail String?  @map("contact_email")
+  /// The Indian state the agency covers.
+  state        String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("fcu_agency")
 }
 
 model CaseOperation {
@@ -773,6 +810,29 @@ model CaseSap {
   case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
 
   @@map("case_sap")
+}
+
+/// Vendor agreement execution after Legal approves (manual upload or e-sign). See sql/0015.
+model CaseAgreement {
+  id             String    @id @db.Char(26)
+  caseId         String    @unique @map("case_id") @db.Char(26)
+  mode           String
+  status         String
+  providerRef    String?   @map("provider_ref")
+  signers        Json      @default("[]")
+  attempts       Int       @default(0)
+  sentAt         DateTime? @map("sent_at") @db.Timestamptz(6)
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
+  lastRemindedAt DateTime? @map("last_reminded_at") @db.Timestamptz(6)
+  signedAt       DateTime? @map("signed_at") @db.Timestamptz(6)
+  signedById     String?   @map("signed_by_id") @db.Char(26)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("case_agreement")
 }
 
 model CaseLegal {

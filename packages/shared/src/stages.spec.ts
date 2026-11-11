@@ -1,4 +1,10 @@
-import { activeReviewStages, nextAfterApproval, normaliseApprovalLevels } from './stages';
+import {
+  activeReviewStages,
+  isSequentialStage,
+  nextAfterApproval,
+  normaliseApprovalLevels,
+  stageSequence,
+} from './stages';
 
 describe('approval levels', () => {
   it('keeps known levels only, without repeats, in L1 -> L2 -> L3 order', () => {
@@ -20,12 +26,34 @@ describe('approval levels', () => {
 });
 
 describe('active review stages', () => {
-  it('runs FCU, Operation and Legal, plus InfoSec when flagged', () => {
-    expect(activeReviewStages(false)).toEqual(['fcu', 'operation', 'legal']);
-    expect(activeReviewStages(true)).toEqual(['infosec', 'fcu', 'operation', 'legal']);
+  it('runs FCU and Legal in parallel, plus InfoSec when flagged (Operation is not parallel)', () => {
+    expect(activeReviewStages(false)).toEqual(['fcu', 'legal']);
+    expect(activeReviewStages(true)).toEqual(['infosec', 'fcu', 'legal']);
   });
-  it('leaves FCU and Operation out for a foreign vendor', () => {
+  it('leaves FCU out for a foreign vendor', () => {
     expect(activeReviewStages(false, true)).toEqual(['legal']);
     expect(activeReviewStages(true, true)).toEqual(['infosec', 'legal']);
+  });
+});
+
+describe('sequential steps after the reviews', () => {
+  it('runs the approval levels, then Operation, then SAP', () => {
+    const seq = stageSequence(['l2', 'l1']);
+    expect(seq).toEqual(['l1', 'l2', 'operation']);
+    expect(nextAfterApproval(seq)).toBe('l1');
+    expect(nextAfterApproval(seq, 'l2')).toBe('operation');
+    expect(nextAfterApproval(seq, 'operation')).toBe('sap');
+  });
+  it('goes from the reviews straight to Operation when the case uses no levels', () => {
+    expect(nextAfterApproval(stageSequence([]))).toBe('operation');
+  });
+  it('skips Operation for a foreign vendor', () => {
+    expect(stageSequence(['l1'], true)).toEqual(['l1']);
+    expect(nextAfterApproval(stageSequence([], true))).toBe('sap');
+  });
+  it('knows which stages run on their own', () => {
+    expect(isSequentialStage('operation')).toBe(true);
+    expect(isSequentialStage('l3')).toBe(true);
+    expect(isSequentialStage('fcu')).toBe(false);
   });
 });

@@ -20,10 +20,13 @@ const LABELS: Record<string, string> = {
   legal: 'Legal',
 };
 
+/** A sequential step's name: "L1 approval", or "Operation". */
+const stepLabel = (s: string) => (s === 'operation' ? 'Operation' : `${s.toUpperCase()} approval`);
+
 function tone(status: string): 'ok' | 'pending' | 'danger' | 'warn' {
   if (status === 'approved') return 'ok';
   if (status === 'rejected') return 'danger';
-  if (status === 'sent_back') return 'warn';
+  if (status === 'sent_back' || status === 'awaiting_draft') return 'warn';
   return 'pending';
 }
 function statusLabel(status: string): string {
@@ -33,7 +36,9 @@ function statusLabel(status: string): string {
       ? 'Rejected'
       : status === 'sent_back'
         ? 'Sent back'
-        : 'In review';
+        : status === 'awaiting_draft'
+          ? 'Awaiting draft'
+          : 'In review';
 }
 function iconFor(t: ReturnType<typeof tone>): string {
   return t === 'ok' ? 'check' : t === 'danger' ? 'x' : 'clock';
@@ -62,7 +67,7 @@ export default function ParallelReview({
   stages: Record<string, StageRow | null>;
   reviewStages: string[];
   caseStage: string;
-  /** Sequential approval levels (l1/l2/l3) the case runs after its reviews. */
+  /** The steps the case runs one after another after its reviews: approval levels, Operation. */
   approvalLevels?: string[];
   onConfirmSap?: () => void;
   canConfirmSap?: boolean;
@@ -103,14 +108,14 @@ export default function ParallelReview({
           ? 'This case was cancelled, so no further reviews or confirmation are needed.'
           : sapStatus === 'ready'
             ? approvalLevels.length
-              ? 'All reviews and approvals are completed. Confirm with SAP to proceed further.'
+              ? 'All reviews and steps are completed. Confirm with SAP to proceed further.'
               : 'All parallel reviews are completed. Confirm with SAP to proceed further.'
             : anyRejected
               ? 'A review was rejected — SAP confirmation will not proceed.'
               : approvalLevels.length
-                ? `SAP confirmation unlocks once every review and the ${approvalLevels
-                    .map((l) => l.toUpperCase())
-                    .join(' → ')} approval${approvalLevels.length > 1 ? 's are' : ' is'} done.`
+                ? `SAP confirmation unlocks once every review and ${approvalLevels
+                    .map(stepLabel)
+                    .join(' → ')} ${approvalLevels.length > 1 ? 'are' : 'is'} done.`
                 : 'SAP confirmation unlocks once every parallel review is approved.';
 
   return (
@@ -152,7 +157,9 @@ export default function ParallelReview({
                   <div>
                     <div className="prv__cardtitle">{LABELS[s]}</div>
                     <span className={`pill pill--${t === 'pending' ? 'draft' : t}`}>
-                      {statusLabel(st)}
+                      {st === 'awaiting_draft' && row?.decision === 'correction'
+                        ? 'Correction requested'
+                        : statusLabel(st)}
                     </span>
                   </div>
                 </div>
@@ -181,7 +188,15 @@ export default function ParallelReview({
                 ) : (
                   <div className="prv__meta prv__meta--muted">
                     <Icon name="clock" size={15} />
-                    <span>{st === 'sent_back' ? 'Returned for changes' : 'In progress'}</span>
+                    <span>
+                      {st === 'sent_back'
+                        ? 'Returned for changes'
+                        : st === 'awaiting_draft'
+                          ? row?.decision === 'correction'
+                            ? 'Waiting for the corrected draft'
+                            : 'Waiting for the draft agreement'
+                          : 'In progress'}
+                    </span>
                   </div>
                 )}
               </div>
@@ -195,9 +210,9 @@ export default function ParallelReview({
 
         {approvalLevels.length > 0 && (
           <>
-            <ol className="prv__levels" aria-label="Approval levels, in order">
+            <ol className="prv__levels" aria-label="Steps after the reviews, in order">
               <li className="prv__levelshead">
-                Approvals · {levelsDone} of {approvalLevels.length}
+                Then, in order · {levelsDone} of {approvalLevels.length}
               </li>
               {approvalLevels.map((l) => {
                 const row = stages[l];
@@ -211,12 +226,14 @@ export default function ParallelReview({
                       <Icon name={iconFor(t)} size={16} />
                     </span>
                     <div className="prv__levelmain">
-                      <div className="prv__cardtitle">{l.toUpperCase()} approval</div>
+                      <div className="prv__cardtitle">{stepLabel(l)}</div>
                       <div className="prv__levelmeta">
                         {st === 'waiting'
                           ? 'Waiting'
                           : st === 'pending'
-                            ? 'Awaiting approver'
+                            ? l === 'operation'
+                              ? 'Awaiting Operation'
+                              : 'Awaiting approver'
                             : `${statusLabel(st)}${row?.actionedByName ? ` by ${row.actionedByName}` : ''}`}
                       </div>
                     </div>

@@ -19,6 +19,7 @@ export enum RoleKey {
   L3 = 'l3',
   Auditor = 'auditor',
   Vendor = 'vendor',
+  FcuVendor = 'fcu_vendor',
 }
 
 export interface RoleDefinition {
@@ -50,7 +51,8 @@ export const ROLES: Record<RoleKey, RoleDefinition> = {
   [RoleKey.PlatformAdmin]: {
     key: RoleKey.PlatformAdmin,
     label: 'Platform Admin',
-    description: 'User, role, workflow and category management.',
+    description:
+      'Product admin: every case (with its documents), access requests, users, roles, companies, categories, workflows, FCU vendors and the audit logs.',
     builtIn: true,
     permissions: [
       P.UserRead,
@@ -64,8 +66,12 @@ export const ROLES: Record<RoleKey, RoleDefinition> = {
       P.RegistrationApprove,
       P.DelegationManage,
       P.AuditRead,
+      P.AuditExport,
       P.WorkflowManage,
+      P.WorkflowStageView,
       P.VendorReadAll,
+      P.VendorViewSensitive,
+      P.DocumentDownload,
     ],
   },
   [RoleKey.Proposer]: {
@@ -201,6 +207,14 @@ export const ROLES: Record<RoleKey, RoleDefinition> = {
     description: 'External vendor. Access strictly scoped to their own record.',
     builtIn: true,
     permissions: [P.VendorRead, P.VendorEdit, P.DocumentUpload],
+  },
+  [RoleKey.FcuVendor]: {
+    key: RoleKey.FcuVendor,
+    label: 'FCU vendor (agency)',
+    description:
+      'External FCU field-verification agency. Sees only the cases FCU hands to its agency, answers the residential and office address checks with supporting documents, and hands them back. Cannot approve.',
+    builtIn: true,
+    permissions: [P.FcuAgencyWork, P.DocumentUpload],
   },
 };
 

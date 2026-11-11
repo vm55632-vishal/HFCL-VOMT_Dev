@@ -181,6 +181,17 @@ const paths: Record<string, React.ReactNode> = {
       <path d="M8 20v-3M12 20v-3M16 20v-3" />
     </>
   ),
+  pencil: <path d="M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4" />,
+  swap: <path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" />,
+  refresh: <path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" />,
+  filter: <path d="M4 5h16l-6 7.5V19l-4-2v-4.5L4 5Z" />,
+  comment: <path d="M4 5h16v11H9l-5 4V5Z" />,
+  eye: (
+    <>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof paths | string; size?: number }) {

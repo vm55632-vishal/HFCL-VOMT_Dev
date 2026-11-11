@@ -1,18 +1,28 @@
 /**
- * Parallel review model (layered over the sequential workflow engine). When a proposer submits a
- * case it fans out to independent reviewers — FCU, Operation and Legal always, plus InfoSec when
- * the IT/PII questionnaire flagged it — who each act on their own per-stage record in parallel.
- * Once every active review stage is approved the case reaches the SAP confirmation gate, where the
- * SAP role sees each stage's completion and confirms the vendor into SAP/ERP (the final stage).
+ * Review model (layered over the sequential workflow engine). When a proposer submits a case it
+ * fans out to independent reviewers — FCU and Legal always, plus InfoSec when the IT/PII
+ * questionnaire flagged it — who each act on their own per-stage record in parallel.
  *
- * Optional sequential approval levels (L1 -> L2 -> L3) sit between the parallel reviews and SAP.
- * Each vendor category chooses which levels it needs (none by default); a case keeps the levels it
- * was submitted with. While a level is current, `case.stage` holds its key.
+ * Then the case runs through sequential steps, one after another: the optional approval levels
+ * (L1 -> L2 -> L3; each vendor category chooses which it needs, none by default, and a case keeps
+ * the levels it was submitted with), then Operation, then the SAP confirmation gate, where the SAP
+ * role confirms the vendor into SAP/ERP (the final stage). While a sequential step is current,
+ * `case.stage` holds its key. A foreign vendor skips FCU and Operation.
  */
 
-/** The parallel review stages a case can carry (each has its own table + owning role). */
+/** Every reviewer stage with its own table + owning role (parallel ones and Operation). */
 export const REVIEW_STAGES = ['infosec', 'fcu', 'operation', 'legal'] as const;
 export type ReviewStage = (typeof REVIEW_STAGES)[number];
+
+/** The review stages that run in parallel when a case is submitted. */
+export const PARALLEL_STAGES = [
+  'infosec',
+  'fcu',
+  'legal',
+] as const satisfies readonly ReviewStage[];
+
+/** Operation runs on its own after the parallel reviews and approval levels, just before SAP. */
+export const OPERATION_STAGE = 'operation' as const;
 
 /** Sequential approval levels, in the order they run. Each has its own table + owning role. */
 export const APPROVAL_LEVELS = ['l1', 'l2', 'l3'] as const;
@@ -30,16 +40,34 @@ export function normaliseApprovalLevels(
   return APPROVAL_LEVELS.filter((l) => set.has(l));
 }
 
+/** A step that runs on its own, one after another: an approval level, or Operation. */
+export type SequentialStage = ApprovalLevel | typeof OPERATION_STAGE;
+
+export function isSequentialStage(v: unknown): v is SequentialStage {
+  return isApprovalLevel(v) || v === OPERATION_STAGE;
+}
+
 /**
- * Where a case goes once the step it is on is approved: the next approval level the case uses,
- * or SAP confirmation. `after` is the level just approved (omit it when the reviews just finished).
+ * The sequential steps a case runs after its parallel reviews, in order: the approval levels it
+ * uses, then Operation (skipped for a foreign vendor). SAP confirmation follows the last one.
+ */
+export function stageSequence(
+  levels: readonly ApprovalLevel[],
+  foreign = false,
+): SequentialStage[] {
+  return [...normaliseApprovalLevels(levels), ...(foreign ? [] : [OPERATION_STAGE])];
+}
+
+/**
+ * Where a case goes once the step it is on is approved: the next step in its sequence, or SAP
+ * confirmation. `after` is the step just approved (omit it when the parallel reviews just finished).
  */
 export function nextAfterApproval(
-  levels: readonly ApprovalLevel[],
-  after?: ApprovalLevel,
-): ApprovalLevel | typeof SAP_STAGE {
-  const from = after ? levels.indexOf(after) + 1 : 0;
-  return levels[from] ?? SAP_STAGE;
+  sequence: readonly SequentialStage[],
+  after?: SequentialStage,
+): SequentialStage | typeof SAP_STAGE {
+  const from = after ? sequence.indexOf(after) + 1 : 0;
+  return sequence[from] ?? SAP_STAGE;
 }
 
 /** The final confirmation stage key. */
@@ -52,6 +80,7 @@ export const CASE_PHASES = [
   'l1',
   'l2',
   'l3',
+  'operation',
   'sap',
   'approved',
   'rejected',
@@ -93,11 +122,12 @@ export const STAGE_LABELS: Record<string, string> = {
 export const FOREIGN_SKIPPED_STAGES: readonly ReviewStage[] = ['fcu', 'operation'];
 
 /**
- * The review stages that are active for a case: FCU, Operation and Legal, plus InfoSec if flagged.
- * A foreign vendor skips FCU and Operation, so it is reviewed by Legal (and InfoSec) only.
+ * The parallel review stages that are active for a case: FCU and Legal, plus InfoSec if flagged.
+ * A foreign vendor skips FCU, so it is reviewed by Legal (and InfoSec) only. Operation is not
+ * parallel: it comes later (see {@link stageSequence}).
  */
 export function activeReviewStages(infosecRequired: boolean, foreign = false): ReviewStage[] {
-  return REVIEW_STAGES.filter(
+  return PARALLEL_STAGES.filter(
     (s) => (s !== 'infosec' || infosecRequired) && !(foreign && FOREIGN_SKIPPED_STAGES.includes(s)),
   );
 }

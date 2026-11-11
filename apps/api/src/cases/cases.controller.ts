@@ -35,8 +35,10 @@ import {
 import { CurrentUser, type AuthUser } from '../auth/auth-user';
 import { RequirePermissions } from '../authz/permissions.decorator';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
+import { AgreementService } from '../agreement/agreement.service';
 import { BULK_ACTIONS, CasesService, type CaseCreateInput, type DraftInput } from './cases.service';
 import { TEAM_OVERRIDE_KEYS } from './team-structure.service';
+import { parseFrom } from '../common/period';
 
 const phone = (what: string) =>
   z
@@ -431,10 +433,7 @@ export const createSchema = z
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             path: ['partners', i, k],
-            message:
-              k === 'spouseName'
-                ? 'Spouse name is required when married.'
-                : `Enter the ${PERSON_FIELD_LABELS[k].toLowerCase()}.`,
+            message: `Enter the ${PERSON_FIELD_LABELS[k].toLowerCase()}.`,
           });
         }
       });
@@ -469,6 +468,10 @@ const infosecDecisionSchema = z
 // FCU due-diligence findings, captured on the FCU review screen.
 const fcuFindingsSchema = z
   .object({
+    /** When FCU started the review (YYYY-MM-DD). */
+    initiatedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    /** Who conducted the address checks; for an agency the agency's own answers are used. */
+    conductedBy: z.enum(['inhouse', 'agency']),
     residentialAddressCheck: z.boolean(),
     officeAddressCheck: z.boolean(),
     overallFinding: z.enum(['positive', 'negative']),
@@ -483,6 +486,8 @@ const stageDecisionSchema = z
     fcu: fcuFindingsSchema.optional(),
   })
   .strict();
+const legalCorrectionSchema = z.object({ note: z.string().trim().min(1).max(2000) }).strict();
+
 const sapDecisionSchema = z
   .object({
     decision: z.enum(['approve', 'reject']),
@@ -495,7 +500,10 @@ const checklistSchema = z.object({ itemId: z.string().min(1), done: z.boolean() 
 @ApiTags('cases')
 @Controller('cases')
 export class CasesController {
-  constructor(private readonly cases: CasesService) {}
+  constructor(
+    private readonly cases: CasesService,
+    private readonly agreements: AgreementService,
+  ) {}
 
   @Post()
   @RequirePermissions(PERMISSIONS.VendorCreate)
@@ -527,22 +535,30 @@ export class CasesController {
   @Post('drafts')
   @RequirePermissions(PERMISSIONS.VendorCreate)
   @ApiOperation({ summary: 'Start a draft case (autosave; private to the proposer)' })
-  createDraft(
+  async createDraft(
     @CurrentUser() actor: AuthUser,
     @Body(new ZodValidationPipe(draftSchema)) body: DraftInput,
+    @Query('trigger') trigger?: string,
   ) {
-    return this.cases.createDraft(actor, body);
+    const res = await this.cases.createDraft(actor, body);
+    // A "Save draft" click is recorded in the audit trail; autosaves are not.
+    if (trigger === 'save') await this.cases.recordDraftSave(actor, res.id);
+    return res;
   }
 
   @Put(':id/draft')
   @RequirePermissions(PERMISSIONS.VendorCreate)
-  @ApiOperation({ summary: 'Autosave an own draft case' })
-  saveDraft(
+  @ApiOperation({ summary: 'Save an own draft case (autosave, or ?trigger=save for the button)' })
+  async saveDraft(
     @CurrentUser() actor: AuthUser,
     @Param('id') id: string,
     @Body(new ZodValidationPipe(draftSchema)) body: DraftInput,
+    @Query('trigger') trigger?: string,
   ) {
-    return this.cases.updateDraftContent(actor, id, body);
+    const res = await this.cases.updateDraftContent(actor, id, body);
+    // A "Save draft" click is recorded in the audit trail with what changed; autosaves are not.
+    if (trigger === 'save') await this.cases.recordDraftSave(actor, id);
+    return res;
   }
 
   @Delete(':id/draft')
@@ -562,8 +578,17 @@ export class CasesController {
     @Query('queue') queue?: string,
     @Query('ref') ref?: string,
     @Query('status') status?: string,
+    @Query('from') from?: string,
   ) {
-    return this.cases.list(actor, { stage, tier, q, queue, ref, status });
+    return this.cases.list(actor, { stage, tier, q, queue, ref, status, from: parseFrom(from) });
+  }
+
+  @Get(':id/audit-trail')
+  @ApiOperation({
+    summary: "The case's audit trail: who, when, button, stage moves and old → new values",
+  })
+  auditTrail(@CurrentUser() actor: AuthUser, @Param('id') id: string) {
+    return this.cases.auditTrail(actor, id);
   }
 
   @Get(':id')
@@ -610,7 +635,7 @@ export class CasesController {
     summary:
       'Stage decision (InfoSec/FCU/Operation/Legal, or approval level l1/l2/l3): approve/reject/sendback',
   })
-  stageDecision(
+  async stageDecision(
     @CurrentUser() actor: AuthUser,
     @Param('id') id: string,
     @Param('stage') stage: string,
@@ -619,7 +644,7 @@ export class CasesController {
     if (!REVIEW_STAGES.includes(stage as ReviewStage) && !isApprovalLevel(stage)) {
       throw new BadRequestException('Unknown review stage.');
     }
-    return this.cases.stageDecision(
+    const result = await this.cases.stageDecision(
       actor,
       id,
       stage as ReviewStage | ApprovalLevel,
@@ -630,6 +655,34 @@ export class CasesController {
         fcu: body.fcu,
       },
     );
+    // Legal approved: the agreement is now signed (manual upload by the proposer, or e-sign).
+    if (stage === 'legal' && body.decision === 'approve') {
+      await this.agreements.startAfterLegal(actor, id);
+    }
+    return result;
+  }
+
+  @Post(':id/legal/correction')
+  @RequirePermissions(PERMISSIONS.WorkflowStageApprove)
+  @ApiOperation({
+    summary:
+      'Legal asks for corrections to the agreement (comment required); sent back to the proposer',
+  })
+  legalCorrection(
+    @CurrentUser() actor: AuthUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(legalCorrectionSchema)) body: z.infer<typeof legalCorrectionSchema>,
+  ) {
+    return this.cases.legalCorrection(actor, id, body.note);
+  }
+
+  @Post(':id/draft-agreement/submit')
+  @RequirePermissions(PERMISSIONS.VendorEdit)
+  @ApiOperation({
+    summary: 'Proposer sends the uploaded draft vendor agreement to Legal for approval',
+  })
+  submitDraftAgreement(@CurrentUser() actor: AuthUser, @Param('id') id: string) {
+    return this.cases.submitDraftAgreement(actor, id);
   }
 
   @Post(':id/sap-decision')
@@ -637,11 +690,13 @@ export class CasesController {
   @ApiOperation({
     summary: 'SAP confirmation (final stage): approve activates the vendor / reject',
   })
-  sapDecision(
+  async sapDecision(
     @CurrentUser() actor: AuthUser,
     @Param('id') id: string,
     @Body(new ZodValidationPipe(sapDecisionSchema)) body: z.infer<typeof sapDecisionSchema>,
   ) {
+    // The vendor is activated only once its agreement is signed.
+    if (body.decision === 'approve') await this.agreements.assertReadyForSap(id);
     return this.cases.sapDecision(actor, id, body.decision, body.note);
   }
 
