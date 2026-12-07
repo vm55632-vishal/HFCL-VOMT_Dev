@@ -1,5 +1,6 @@
 'use client';
 
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './icons';
 
 export interface StageRow {
@@ -40,20 +41,45 @@ function statusLabel(status: string): string {
           ? 'Awaiting draft'
           : 'In review';
 }
-function iconFor(t: ReturnType<typeof tone>): string {
-  return t === 'ok' ? 'check' : t === 'danger' ? 'x' : 'clock';
-}
-function fmt(dt: string | null): string | null {
+function fmt(dt: string | null | undefined): string | null {
   if (!dt) return null;
   const d = new Date(dt);
   if (isNaN(d.getTime())) return null;
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
     month: 'short',
-    day: 'numeric',
     year: 'numeric',
-    hour: 'numeric',
+    hour: '2-digit',
     minute: '2-digit',
   });
+}
+const STAGE_ICONS: Record<string, string> = {
+  infosec: 'lock',
+  fcu: 'shield',
+  legal: 'scales',
+  operation: 'gear',
+};
+/** "FCU", "FCU & Legal", "InfoSec, FCU & Legal". */
+const joinNames = (names: string[]) =>
+  names.length > 1 ? `${names.slice(0, -1).join(', ')} & ${names.at(-1)}` : (names[0] ?? '');
+
+/** One line on where a review stands. */
+function reviewText(stage: string, row: StageRow | null | undefined): string {
+  const team = LABELS[stage] ?? stepLabel(stage);
+  switch (row?.status) {
+    case 'approved':
+      return row.actionedByName ? `Approved by ${row.actionedByName}` : `Approved by ${team}`;
+    case 'rejected':
+      return row.actionedByName ? `Rejected by ${row.actionedByName}` : `Rejected by ${team}`;
+    case 'sent_back':
+      return 'Returned to the proposer for changes';
+    case 'awaiting_draft':
+      return row.decision === 'correction'
+        ? 'A corrected draft agreement is required'
+        : 'Draft agreement is required';
+    default:
+      return `Review is in progress by ${team} team`;
+  }
 }
 
 export default function ParallelReview({
@@ -77,12 +103,11 @@ export default function ParallelReview({
   const total = active.length;
   const allDone = total > 0 && done === total;
   const anyRejected = [...active, ...approvalLevels].some((s) => stages[s]?.status === 'rejected');
-  const levelsDone = approvalLevels.filter((l) => stages[l]?.status === 'approved').length;
 
   const sapStatus =
     caseStage === 'approved'
       ? 'confirmed'
-      : caseStage === 'rejected'
+      : caseStage === 'rejected' && !anyRejected
         ? 'rejected'
         : caseStage === 'cancelled'
           ? 'cancelled'
@@ -112,159 +137,175 @@ export default function ParallelReview({
               : 'All parallel reviews are completed. Confirm with SAP to proceed further.'
             : anyRejected
               ? 'A review was rejected — SAP confirmation will not proceed.'
-              : approvalLevels.length
-                ? `SAP confirmation unlocks once every review and ${approvalLevels
-                    .map(stepLabel)
-                    .join(' → ')} ${approvalLevels.length > 1 ? 'are' : 'is'} done.`
-                : 'SAP confirmation unlocks once every parallel review is approved.';
+              : `Will be unlocked after ${
+                  approvalLevels.length ? stepLabel(approvalLevels.at(-1)!) : 'every review'
+                } is completed`;
 
+  const names = active.map((s) => LABELS[s] ?? s);
   return (
-    <section className="prv">
-      <div className="prv__head">
-        <span className="prv__headicon">
-          <Icon name="flow" size={22} />
+    <section className="rwf">
+      <div className="rwf__head">
+        <span className="rwf__headicon" aria-hidden="true">
+          <Icon name="layers" size={22} />
         </span>
-        <div className="prv__headtext">
-          <h2>Parallel Review</h2>
-          <p className="prv__count">
-            {done} of {total} reviews completed
-          </p>
-          <p className="prv__sub">
-            {active.map((s) => LABELS[s]).join(', ')}{' '}
-            {active.length > 1 ? 'reviews are' : 'review is'} running in parallel
-            {allDone ? ' and have been completed.' : '.'}
-          </p>
+        <div>
+          <h2>Review Workflow</h2>
+          <p>Track the progress of your vendor onboarding case</p>
         </div>
-        <span className={`prv__pill prv__pill--${allDone ? 'ok' : 'muted'}`}>
-          <Icon name={allDone ? 'check' : 'clock'} size={15} />
-          {done} of {total} completed
+        <span className={`rwf__count${allDone ? ' is-done' : ''}`}>
+          {done} of {total} reviews completed
         </span>
       </div>
 
-      <div className="prv__flow">
-        <div className="prv__stages">
-          {active.map((s) => {
-            const row = stages[s];
-            const st = row?.status ?? 'pending';
-            const t = tone(st);
-            const when = fmt(row?.completedAt ?? null);
-            return (
-              <div key={s} className="prv__card">
-                <div className="prv__cardhead">
-                  <span className={`prv__badgeicon prv__badgeicon--${t}`}>
-                    <Icon name={iconFor(t)} size={20} />
+      {/* More than five cards don't fit in one row: the later steps get a row of their own. */}
+      <div className={`rwf__flow${total + approvalLevels.length > 4 ? ' rwf__flow--rows' : ''}`}>
+        <div
+          className={`rwf__parallel${total > 1 ? ' rwf__parallel--many' : ''}`}
+          style={{ '--n': Math.max(1, total) } as CSSProperties}
+        >
+          {active.map((s) => (
+            <ReviewCard key={s} stage={s} row={stages[s]} />
+          ))}
+        </div>
+
+        {approvalLevels.map((l, i) => {
+          const row = stages[l];
+          const raw = row?.status ?? 'waiting';
+          // A step is "current" only while the case is on it; the later ones just wait.
+          const st = raw === 'pending' && caseStage !== l ? 'waiting' : raw;
+          const before = i === 0 ? joinNames(names) : stepLabel(approvalLevels[i - 1]!);
+          const when = st === 'waiting' ? null : fmt(row?.completedAt ?? row?.enteredAt);
+          const t = st === 'waiting' ? 'waiting' : tone(st);
+          return (
+            <Step key={l}>
+              <div className={`rwf__card rwf__card--${t}`}>
+                <div className="rwf__cardhead">
+                  <span
+                    className={`rwf__icon${l === 'operation' ? '' : ' rwf__icon--level'}`}
+                    aria-hidden="true"
+                  >
+                    <Icon name={STAGE_ICONS[l] ?? 'check'} size={22} />
                   </span>
                   <div>
-                    <div className="prv__cardtitle">{LABELS[s]}</div>
+                    <h3>{stepLabel(l)}</h3>
                     <span className={`pill pill--${t === 'pending' ? 'draft' : t}`}>
-                      {st === 'awaiting_draft' && row?.decision === 'correction'
-                        ? 'Correction requested'
-                        : statusLabel(st)}
+                      {st === 'waiting' ? 'Waiting' : statusLabel(st)}
                     </span>
                   </div>
                 </div>
-                {row?.actionedByName ? (
-                  <div className="prv__meta">
-                    <Icon name="user" size={15} />
-                    <span>
-                      Reviewed by
-                      <strong>{row.actionedByName}</strong>
-                    </span>
-                  </div>
-                ) : (
-                  <div className="prv__meta prv__meta--muted">
-                    <Icon name="user" size={15} />
-                    <span>Awaiting reviewer</span>
-                  </div>
-                )}
-                {when ? (
-                  <div className="prv__meta">
+                <p className="rwf__text">
+                  {st === 'waiting'
+                    ? anyRejected || ['rejected', 'cancelled'].includes(caseStage)
+                      ? 'Not started'
+                      : `Will start after ${before}${i === 0 ? ' review' : ''}`
+                    : st === 'pending'
+                      ? `With ${l === 'operation' ? 'the Operation team' : 'the approver'}`
+                      : reviewText(l, row)}
+                </p>
+                {when && (
+                  <p className="rwf__when">
                     <Icon name="clock" size={15} />
-                    <span>
-                      Completed at
-                      <strong>{when}</strong>
-                    </span>
-                  </div>
-                ) : (
-                  <div className="prv__meta prv__meta--muted">
-                    <Icon name="clock" size={15} />
-                    <span>
-                      {st === 'sent_back'
-                        ? 'Returned for changes'
-                        : st === 'awaiting_draft'
-                          ? row?.decision === 'correction'
-                            ? 'Waiting for the corrected draft'
-                            : 'Waiting for the draft agreement'
-                          : 'In progress'}
-                    </span>
-                  </div>
+                    {row?.completedAt ? when : `Since: ${when}`}
+                  </p>
                 )}
               </div>
-            );
-          })}
-        </div>
+            </Step>
+          );
+        })}
 
-        <div className="prv__arrow" aria-hidden="true">
-          <Icon name="arrow" size={22} />
-        </div>
-
-        {approvalLevels.length > 0 && (
-          <>
-            <ol className="prv__levels" aria-label="Steps after the reviews, in order">
-              <li className="prv__levelshead">
-                Then, in order · {levelsDone} of {approvalLevels.length}
-              </li>
-              {approvalLevels.map((l) => {
-                const row = stages[l];
-                const raw = row?.status ?? 'waiting';
-                // A level is "current" only while the case is on it; earlier ones just wait.
-                const st = raw === 'pending' && caseStage !== l ? 'waiting' : raw;
-                const t = st === 'waiting' ? 'pending' : tone(st);
-                return (
-                  <li key={l} className={`prv__level${caseStage === l ? ' is-current' : ''}`}>
-                    <span className={`prv__badgeicon prv__badgeicon--${t}`}>
-                      <Icon name={iconFor(t)} size={16} />
-                    </span>
-                    <div className="prv__levelmain">
-                      <div className="prv__cardtitle">{stepLabel(l)}</div>
-                      <div className="prv__levelmeta">
-                        {st === 'waiting'
-                          ? 'Waiting'
-                          : st === 'pending'
-                            ? l === 'operation'
-                              ? 'Awaiting Operation'
-                              : 'Awaiting approver'
-                            : `${statusLabel(st)}${row?.actionedByName ? ` by ${row.actionedByName}` : ''}`}
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-            <div className="prv__arrow" aria-hidden="true">
-              <Icon name="arrow" size={22} />
+        <Step>
+          <div
+            className={`rwf__card rwf__card--${sapBadge.box === 'muted' ? 'waiting' : sapBadge.box}`}
+          >
+            <div className="rwf__cardhead">
+              <span className="rwf__icon rwf__sap" aria-hidden="true">
+                SAP
+              </span>
+              <div>
+                <h3>SAP Confirmation</h3>
+                <span className={`pill pill--${sapBadge.pill}`}>{sapBadge.text}</span>
+              </div>
             </div>
-          </>
-        )}
-
-        <div className={`prv__sap prv__sap--${sapBadge.box}`}>
-          <div className="prv__cardhead">
-            <span className="prv__badgeicon prv__badgeicon--amber">
-              <Icon name="clock" size={20} />
-            </span>
-            <div>
-              <div className="prv__cardtitle">SAP Confirmation</div>
-              <span className={`pill pill--${sapBadge.pill}`}>{sapBadge.text}</span>
-            </div>
+            <p className="rwf__text">{sapText}</p>
+            {canConfirmSap && sapStatus === 'ready' && onConfirmSap && (
+              <button className="btn btn--sm" onClick={onConfirmSap}>
+                Confirm SAP <Icon name="arrow" size={16} />
+              </button>
+            )}
           </div>
-          <p className="prv__saptext">{sapText}</p>
-          {canConfirmSap && sapStatus === 'ready' && onConfirmSap && (
-            <button className="btn prv__sapbtn" onClick={onConfirmSap}>
-              Confirm SAP <Icon name="arrow" size={16} />
-            </button>
-          )}
-        </div>
+        </Step>
       </div>
     </section>
+  );
+}
+
+/** An arrow, then the next step. */
+function Step({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <span className="rwf__arrow" aria-hidden="true">
+        <Icon name="arrow" size={20} />
+      </span>
+      <div className="rwf__next">{children}</div>
+    </>
+  );
+}
+
+/** One parallel review; the arrow button opens who, when and any comment. */
+function ReviewCard({ stage, row }: { stage: string; row: StageRow | null | undefined }) {
+  const [open, setOpen] = useState(false);
+  const st = row?.status ?? 'pending';
+  const t = tone(st);
+  const since = fmt(row?.enteredAt);
+  const completed = fmt(row?.completedAt);
+  const label = LABELS[stage] ?? stage;
+  return (
+    <div className={`rwf__card rwf__card--${t}`}>
+      <div className="rwf__cardhead">
+        <span className={`rwf__icon rwf__icon--${stage}`} aria-hidden="true">
+          <Icon name={STAGE_ICONS[stage] ?? 'check'} size={22} />
+        </span>
+        <div>
+          <h3>{label}</h3>
+          <span className={`pill pill--${t === 'pending' ? 'draft' : t}`}>
+            {st === 'awaiting_draft' && row?.decision === 'correction'
+              ? 'Correction requested'
+              : statusLabel(st)}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="rwf__more"
+          aria-expanded={open}
+          aria-label={`${label} review details`}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <Icon name="chevron" size={17} />
+        </button>
+      </div>
+      <p className="rwf__text">{reviewText(stage, row)}</p>
+      {open && (
+        <dl className="rwf__detail">
+          <dt>Reviewer</dt>
+          <dd>{row?.actionedByName ?? 'Not picked up yet'}</dd>
+          <dt>Started</dt>
+          <dd>{since ?? 'Not started'}</dd>
+          <dt>Completed</dt>
+          <dd>{completed ?? 'Not yet'}</dd>
+          {row?.remark && (
+            <>
+              <dt>Comment</dt>
+              <dd>{row.remark}</dd>
+            </>
+          )}
+        </dl>
+      )}
+      {!open && (completed || since) && (
+        <p className="rwf__when">
+          <Icon name="clock" size={15} />
+          {completed ?? `Since: ${since}`}
+        </p>
+      )}
+    </div>
   );
 }

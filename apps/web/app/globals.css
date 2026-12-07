@@ -4,42 +4,67 @@
    ========================================================================== */
 
 :root {
+  /* Brand (white-label): set at runtime from the branding settings (lib/branding.ts). These are
+     the Hero FinCorp defaults, used until the brand has loaded. */
+  --brand-primary: #174035;
+  --brand-primary-hover: #13362d;
+  --brand-primary-quiet: #edffe8;
+  --brand-primary-soft: #b9f9b0;
+  --brand-tint: #edffe8;
+  --brand-tint-deep: #d1fbc8;
+  --brand-on-primary: #ffffff;
+  --brand-secondary: #fa4616;
+  --brand-secondary-quiet: #fee7e0;
+  --brand-sidebar: #174035;
+  --brand-sidebar-deep: #12322a;
+  --brand-sidebar-text: #ffffff;
+  --brand-sidebar-active: #47ee40;
+  --brand-on-sidebar-active: #174035;
+  --brand-login-bg: #174035;
+  --brand-login-deep: #102d25;
+  --brand-font:
+    var(--font-inter), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Arial,
+    sans-serif;
+
   /* Surfaces */
-  --bg: #f6f7f9;
+  --bg: #f6f8f6;
   --panel: #ffffff;
   --panel-2: #ffffff;
-  --sidebar-bg: #ffffff;
+  --sidebar-bg: var(--brand-sidebar);
   --header-bg: #ffffff;
-  --elevated: #f3f4f6;
+  --elevated: #f1f4f2;
   --input-bg: #ffffff;
 
   /* Lines & text */
-  --border: #e6e8ec;
-  --border-soft: #eef0f3;
+  --border: #e3e8e5;
+  --border-soft: #edf1ee;
   --text: #374151;
-  --heading: #111827;
-  --muted: #6b7280;
-  --faint: #9ca3af;
+  --heading: #101828;
+  --muted: #667085;
+  --faint: #98a2b3;
 
-  /* Accent: product blue */
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-quiet: #eef4ff;
-  --ring: rgba(37, 99, 235, 0.35);
+  /* Accent: the brand's primary colour */
+  --accent: var(--brand-primary);
+  --accent-hover: var(--brand-primary-hover);
+  --accent-quiet: var(--brand-primary-quiet);
+  --ring: color-mix(in srgb, var(--brand-primary) 35%, transparent);
 
   /* Status */
-  --ok: #15a34a;
-  --ok-bg: #e7f6ec;
-  --warn: #b45309;
-  --warn-bg: #fef3e2;
+  --ok: #12924a;
+  --ok-bg: #e4f5ea;
+  --warn: #c2620a;
+  --warn-bg: #fef1e2;
   --danger: #dc2626;
   --danger-bg: #fdeaea;
   --indigo: #4f46e5;
   --indigo-bg: #eef2ff;
+  --violet: #7c3aed;
+  --violet-bg: #f1eafe;
 
-  --radius: 12px;
-  --radius-sm: 8px;
-  --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.06);
+  --radius: 14px;
+  --radius-sm: 9px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 2px 8px rgba(16, 24, 40, 0.05);
+  --shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.12);
 }
 
 * {
@@ -53,15 +78,7 @@ body {
   min-height: 100%;
   color: var(--text);
   background: var(--bg);
-  font-family:
-    ui-sans-serif,
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    Roboto,
-    Helvetica,
-    Arial,
-    sans-serif;
+  font-family: var(--brand-font);
   font-size: 15px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
@@ -1264,62 +1281,7 @@ code {
 }
 
 /* --------------------------------------------------------------- responsive */
-@media (max-width: 860px) {
-  .shell {
-    flex-direction: column;
-  }
-  .sidebar {
-    position: sticky;
-    top: 0;
-    z-index: 40;
-    width: 100%;
-    height: auto;
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 4px 8px;
-    padding: 10px 14px;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-  }
-  .sidebar__brand {
-    padding: 0 8px 0 0;
-  }
-  .sidebar__nav {
-    flex: 1;
-    flex-direction: row;
-    overflow-x: auto;
-    gap: 6px;
-    align-items: center;
-    padding-top: 0;
-  }
-  .sidebar__group {
-    flex-direction: row;
-    align-items: center;
-  }
-  .sidebar__heading,
-  .sidebar__sub {
-    display: none;
-  }
-  .sidebar__link {
-    white-space: nowrap;
-  }
-  .sidebar__foot {
-    flex-direction: row;
-    align-items: center;
-    border-top: none;
-    margin-top: 0;
-    padding-top: 0;
-    gap: 8px;
-  }
-  .sidebar__username,
-  .sidebar__role {
-    display: none;
-  }
-  .appheader {
-    padding: 0 16px;
-  }
-}
+/* (The phone layout of the shell is in the theme section at the end.) */
 
 @media (max-width: 760px) {
   .kpis {
@@ -7089,4 +7051,121 @@ fieldset.formstep:disabled .cf-drop {
 }
 .dat__note {
   margin: 0 0 14px;
+}
+
+/* Vendor form: ownership of the registered address (owned / leased / rented) */
+.own-q {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+/* Same look as the other field labels, so it sits level with the date beside it. */
+.own-q__label {
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--text);
+}
+.own-q__opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.own-q .own-q__opt {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  margin: 0;
+  gap: 8px;
+  padding: 9px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  cursor: pointer;
+  font-weight: 500;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.own-q__opt:hover {
+  border-color: var(--accent);
+}
+.own-q__opt.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft, rgba(37, 99, 235, 0.08));
+  color: var(--accent);
+}
+.own-q__opt input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+fieldset.formstep:disabled .own-q__opt {
+  cursor: default;
+}
+fieldset.formstep:disabled .own-q__opt:not(.is-on) {
+  opacity: 0.55;
+}
+@media (max-width: 480px) {
+  .own-q .own-q__opt {
+    padding: 9px 11px;
+    gap: 6px;
+  }
+  .own-q__opts {
+    gap: 6px;
+  }
+}
+
+/* ---------- Required fields (app-wide, see lib/validation.ts) ----------
+   A field the user left empty or wrong gets a red border and a short message under its question;
+   it goes back to normal as soon as it is filled in correctly. */
+input,
+select,
+textarea,
+.qrow,
+.own-q,
+[role='radiogroup'] {
+  scroll-margin-top: 96px;
+  scroll-margin-bottom: 96px;
+}
+input[data-invalid]:not([type='radio']):not([type='checkbox']),
+select[data-invalid],
+textarea[data-invalid] {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14) !important;
+}
+input[type='radio'][data-invalid],
+input[type='checkbox'][data-invalid] {
+  outline: 2px solid var(--danger);
+  outline-offset: 1px;
+}
+/* Choice chips (e.g. owned / leased / rented) */
+.own-q .own-q__opt:has(input[data-invalid]) {
+  border-color: var(--danger);
+}
+/* Question rows with radio answers */
+.qrow[data-invalid-msg] {
+  flex-wrap: wrap;
+  margin: 0 -10px;
+  padding-left: 10px;
+  padding-right: 10px;
+  border-radius: 8px;
+  background: var(--danger-bg);
+}
+/* A question marked from code (e.g. "upload at least one file") */
+[data-invalid]:not(input):not(select):not(textarea) {
+  border-radius: 10px;
+  outline: 2px solid var(--danger);
+  outline-offset: 4px;
+}
+/* The message under the question */
+[data-invalid-msg]::after {
+  content: attr(data-invalid-msg);
+  display: block;
+  flex-basis: 100%;
+  margin-top: 4px;
+  color: var(--danger);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.3;
 }

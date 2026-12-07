@@ -14,7 +14,15 @@ async function bootstrap(): Promise<void> {
   const config = app.get<AppConfig>(APP_CONFIG);
 
   // Structured logger replaces the default Nest logger.
-  app.useLogger(app.get(PinoLoggerService));
+  const logger = app.get(PinoLoggerService);
+  app.useLogger(logger);
+  if (config.isProduction && config.demoMode) {
+    logger.warn(
+      'VOP_DEMO_MODE is on: secrets and encryption keys come from environment variables. ' +
+        'Demo hosting only, never with real data (production uses Vault/KMS).',
+      'Bootstrap',
+    );
+  }
 
   // Security headers (OWASP A05 / ASVS 14.4). API returns JSON; CSP locks it down regardless.
   app.use(
@@ -33,6 +41,9 @@ async function bootstrap(): Promise<void> {
     }),
   );
   app.disable('x-powered-by');
+  // Behind a proxy (e.g. the web app's /api/v1 pass-through on Hostinger), read the client address
+  // from X-Forwarded-For for that many hops, so rate limits and audit IPs are per user.
+  if (config.api.trustProxyHops > 0) app.set('trust proxy', config.api.trustProxyHops);
   app.use(cookieParser());
 
   // CORS allow-list from config — never a wildcard (validated in @vop/config). When

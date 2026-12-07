@@ -1,4 +1,5 @@
 import { FcuModule } from './fcu/fcu.module';
+import { BrandingModule } from './branding/branding.module';
 import { type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
@@ -55,6 +56,7 @@ import { PermissionsGuard } from './authz/permissions.guard';
     LifecycleModule,
     KycModule,
     FcuModule,
+    BrandingModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },

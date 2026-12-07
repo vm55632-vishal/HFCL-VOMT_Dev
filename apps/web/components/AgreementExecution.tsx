@@ -238,6 +238,7 @@ export default function AgreementExecution({
                 caseId={caseId}
                 docType={SIGNED_AGREEMENT_DOC_TYPE}
                 what="the signed agreement"
+                split
                 onCount={setUploaded}
               />
               <div className="req__actions">

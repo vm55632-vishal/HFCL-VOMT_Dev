@@ -56,3 +56,7 @@ uploads/
 
 # Graphify knowledge graph (generated)
 graphify-out/
+
+# Build output for hosting packages (scripts/build-hostinger.mjs)
+deploy/
+apps/web/.next-hostinger/

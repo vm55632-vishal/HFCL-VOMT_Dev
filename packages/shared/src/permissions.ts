@@ -15,6 +15,8 @@ export const PERMISSIONS = {
   RoleManage: 'role:manage',
   SettingsRead: 'settings:read',
   SettingsManage: 'settings:manage',
+  // White-label branding (logo, colours, sign-in page, emails): the product admin only
+  BrandingManage: 'branding:manage',
   IdpConfigManage: 'idp_config:manage',
   AccessReviewRun: 'access_review:run',
 

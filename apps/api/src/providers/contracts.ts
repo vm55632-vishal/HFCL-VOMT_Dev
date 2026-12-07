@@ -36,6 +36,8 @@ export interface SecretsProvider {
 
 // --- Email ---
 export interface EmailMessage {
+  /** Sender line, e.g. '"Hero Vendor Hub" <no-reply@client.com>'; the configured address if unset. */
+  from?: string;
   to: string;
   subject: string;
   html: string;

@@ -62,16 +62,27 @@ function CasesInner() {
   const [rows, setRows] = useState<CaseRow[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const stageFilter = useSearchParams()?.get('stage') ?? '';
+  const params0 = useSearchParams();
+  const stageFilter = params0?.get('stage') ?? '';
+  // The header's search box sends people here with ?search=…
+  const searchParam = params0?.get('search') ?? '';
   // Open cases by default; clearing the filter (or choosing "All cases") shows everything. A stage
   // queue link (e.g. the InfoSec queue) is already specific, so it starts unfiltered.
   const [status, setStatus] = useState<StatusFilter>(stageFilter ? 'all' : 'open');
   const statusActive = status !== 'all';
   const statusLabel = STATUS_OPTIONS.find((o) => o.value === status)?.label ?? '';
 
-  // Case ID filter: what's typed, and the debounced value that actually drives the request.
-  const [refInput, setRefInput] = useState('');
-  const [ref, setRef] = useState('');
+  // Search (case ID or vendor name): what's typed, and the debounced value that drives the request.
+  const [refInput, setRefInput] = useState(searchParam);
+  const [ref, setRef] = useState(searchParam.trim());
+  useEffect(() => {
+    setRefInput(searchParam);
+    setRef(searchParam.trim());
+  }, [searchParam]);
+  // A search also covers closed cases: the person is looking for something specific.
+  useEffect(() => {
+    if (searchParam) setStatus('all');
+  }, [searchParam]);
   useEffect(() => {
     const t = setTimeout(() => setRef(refInput.trim()), 300);
     return () => clearTimeout(t);
@@ -83,7 +94,7 @@ function CasesInner() {
     const mine = ++latest.current;
     const params = new URLSearchParams();
     if (stageFilter) params.set('stage', stageFilter);
-    if (ref) params.set('ref', ref);
+    if (ref) params.set('search', ref);
     if (status !== 'all') params.set('status', status);
     const qs = params.toString();
     try {
@@ -166,9 +177,9 @@ function CasesInner() {
             type="search"
             value={refInput}
             onChange={(e) => setRefInput(e.target.value)}
-            placeholder="Filter by case ID, e.g. VOMT-000004"
-            aria-label="Filter by case ID"
-            maxLength={40}
+            placeholder="Search by case ID or vendor name"
+            aria-label="Search by case ID or vendor name"
+            maxLength={80}
             autoComplete="off"
             spellCheck={false}
           />

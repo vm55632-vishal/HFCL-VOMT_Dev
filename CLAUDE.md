@@ -112,6 +112,36 @@ Build on the existing stack for now. AWS-specific controls (WAF, EKS, CloudTrail
   categories/workflows, Postgres RLS, per-company keys, a self-service access-request form (requests
   still come from JIT/admin).
 
+- **White-label branding (2026-12):** one brand per installation, managed by the product admin
+  only (`branding:manage`, held by platform_admin and super_admin) at `/admin/branding`.
+  - **Settings:** name, colours, font, sign-in page, dashboard text, email identity, domain and
+    support link. Schema and defaults (the Hero FinCorp theme) are in
+    `packages/shared/src/branding.ts`.
+  - **Storage:** table `platform_branding` (`sql/0018`): settings JSON plus the logo, favicon and
+    sign-in image as bytea. Images are PNG/JPG only (no SVG), size-limited and malware-scanned.
+  - **API:** `apps/api/src/branding`. Reading is public (the sign-in page needs it); every change
+    is audited. Notification emails use the brand via `BrandingService.emailHtml`/`sender`.
+  - **Web:** `BrandingProvider` applies the brand as `--brand-*` CSS variables; a pre-paint script
+    in the root layout prevents a colour flash. All tokens in `globals.css` (`--accent`, etc.)
+    derive from it. The theme lives in `app/theme.css`.
+  - **Default theme:** HFCL's official palette: Deep Green #174035 (primary and sidebar), Fresh
+    Green #47EE40 (active item, progress, charts), Pale Green #EDFFE8 (`tintColor`) and Vibrant
+    Orange #FA4616 (secondary).
+  - **Banner image:** `bannerImage` (`sql/0019`) replaces the dashboard illustration, e.g. with the
+    head-office photo.
+  - **Density:** `app/theme-density.css` holds sizes only. The dashboard fits a 1920x920 screen
+    with no scrolling.
+  - **Fonts:** self-hosted via next/font (`app/fonts.ts`), so no runtime font-server calls.
+  - **Shell:** a dark sidebar becomes a drawer under 1024px (`lib/nav.ts`). The header has a
+    case/vendor search (`GET /cases?search=`) and a notifications bell.
+  - **Dashboard data:** `/stats/dashboard` also returns `pipeline` and `weekly`.
+  - **Proof:** `corepack pnpm --filter @vop/api check:branding`.
+
+- **Case page (proposer / full view):** `components/CaseOverview.tsx` (vendor banner, progress steps,
+  side column with the next action, timeline and quick info) and `ParallelReview.tsx` (review
+  workflow cards, also on reviewer screens). Styles in `app/theme-case.css`. `GET /cases/:id` returns
+  `proposerName` and `actorName` on each activity.
+
 - **Operation runs before SAP, not in parallel:** the parallel reviews are InfoSec (if flagged), FCU
   and Legal. Then the case runs its sequential steps (`stageSequence` in
   `packages/shared/src/stages.ts`): the approval levels, then Operation (`case.stage = 'operation'`),

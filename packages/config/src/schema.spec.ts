@@ -27,6 +27,24 @@ describe('loadConfig', () => {
     );
   });
 
+  it('allows env secrets and local keys in production only with VOP_DEMO_MODE', () => {
+    const prodDemo = {
+      ...base,
+      NODE_ENV: 'production',
+      VOP_SECRETS_DRIVER: 'env',
+      VOP_KEY_DRIVER: 'local',
+      VOP_COOKIE_SECURE: 'true',
+    };
+    expect(() => loadConfig(prodDemo)).toThrow(/dev-only/);
+    const cfg = loadConfig({ ...prodDemo, VOP_DEMO_MODE: 'true' });
+    expect(cfg.isProduction).toBe(true);
+    expect(cfg.demoMode).toBe(true);
+    // Demo mode relaxes only the key rule: insecure cookies are still refused in production.
+    expect(() =>
+      loadConfig({ ...prodDemo, VOP_DEMO_MODE: 'true', VOP_COOKIE_SECURE: 'false' }),
+    ).toThrow(/Secure/);
+  });
+
   it('forbids the env secrets driver in production', () => {
     expect(() =>
       loadConfig({

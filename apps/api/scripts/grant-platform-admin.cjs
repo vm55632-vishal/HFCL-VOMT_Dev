@@ -16,16 +16,25 @@ if (fs.existsSync(envFile)) {
 
 (async () => {
   const prisma = new PrismaClient();
-  const def = ROLES[RoleKey.PlatformAdmin];
-  const role = await prisma.role.findUnique({ where: { key: def.key } });
-  if (!role) throw new Error('No platform_admin role. Run the seed first.');
-  const merged = [...new Set([...role.permissions, ...def.permissions])];
-  const added = merged.filter((p) => !role.permissions.includes(p));
-  await prisma.role.update({
-    where: { key: def.key },
-    data: { permissions: merged, description: def.description },
-  });
-  console.log(added.length ? `OK  added: ${added.join(', ')}` : 'OK  nothing to add');
+  // The product admin roles: new permissions in the role catalogue (e.g. branding:manage) are added
+  // to the copies already in the database. Idempotent.
+  for (const key of [RoleKey.PlatformAdmin, RoleKey.SuperAdmin]) {
+    const def = ROLES[key];
+    const role = await prisma.role.findUnique({ where: { key: def.key } });
+    if (!role) {
+      console.log(`SKIP ${def.key}: not in the database (run the seed first)`);
+      continue;
+    }
+    const merged = [...new Set([...role.permissions, ...def.permissions])];
+    const added = merged.filter((p) => !role.permissions.includes(p));
+    await prisma.role.update({
+      where: { key: def.key },
+      data: { permissions: merged, description: def.description },
+    });
+    console.log(
+      added.length ? `OK  ${def.key} added: ${added.join(', ')}` : `OK  ${def.key}: nothing to add`,
+    );
+  }
   await prisma.$disconnect();
 })().catch((e) => {
   console.error(e instanceof Error ? e.message : e);

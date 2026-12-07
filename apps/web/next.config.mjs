@@ -5,6 +5,9 @@ const nextConfig = {
   // its own build output, so standalone is skipped there (it also avoids the Windows EPERM symlink
   // step during local builds on Vercel-style runs).
   output: process.env.VERCEL ? undefined : 'standalone',
+  // Packaging builds (scripts/build-hostinger.mjs) use their own folder, so a running dev server's
+  // .next is left alone.
+  distDir: process.env.VOP_NEXT_DIST_DIR || '.next',
   // Compile the shared workspace package from source.
   transpilePackages: ['@vop/shared'],
   poweredByHeader: false,

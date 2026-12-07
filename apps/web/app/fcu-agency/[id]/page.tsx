@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { FCU_OFFICE_PROOF_DOC_TYPE, FCU_RESIDENTIAL_PROOF_DOC_TYPE } from '@vop/shared';
 import { apiFetch, apiUpload, ApiError } from '../../../lib/api';
+import { scrollToFirstInvalid } from '../../../lib/validation';
 import { Icon } from '../../../components/icons';
 import { DeleteFileDialog } from '../../../components/ConfirmDialog';
 import { initials } from '../../../components/DetailParts';
@@ -116,6 +117,7 @@ export default function FcuAgencyCase() {
       (office === 'yes' && files(FCU_OFFICE_PROOF_DOC_TYPE).length === 0);
     if (!residential || !office || missingProof) {
       setMsg('Complete the highlighted items.');
+      scrollToFirstInvalid();
       return;
     }
     setBusy('submit');

@@ -62,6 +62,8 @@ describe('management structure by type of constitution', () => {
     addressState: 'Delhi',
     addressCity: 'Delhi',
     addressPostalCode: '110001',
+    addressOwnership: 'owned',
+    incorporationDate: '2015-04-01',
     signatoryName: 'Ravi Kumar',
     signatoryPan: 'ABCPK1234F',
     signatoryMobile: '9876543210',
@@ -183,6 +185,26 @@ describe('management structure by type of constitution', () => {
   });
   it('asks for no people for other constitutions', () => {
     expect(paths({ ...base, constitution: 'charitable_trust', partners: [] })).toEqual([]);
+  });
+
+  it('needs the date of incorporation / commencement, not in the future', () => {
+    const v = { ...base, constitution: 'charitable_trust', partners: [] };
+    const { incorporationDate: _omit, ...without } = v;
+    expect(paths(without)).toEqual(['incorporationDate']);
+    const nextYear = `${new Date().getFullYear() + 1}-01-01`;
+    expect(paths({ ...v, incorporationDate: nextYear })).toEqual(['incorporationDate']);
+    expect(paths({ ...v, incorporationDate: '01/04/2015' })).toEqual(['incorporationDate']);
+    expect(paths({ ...v, incorporationDate: '2015-04-01' })).toEqual([]);
+  });
+
+  it('needs the registered address ownership: owned, leased or rented', () => {
+    const v = { ...base, constitution: 'charitable_trust', partners: [] };
+    const { addressOwnership: _omit, ...without } = v;
+    expect(paths(without)).toEqual(['addressOwnership']);
+    expect(createSchema.safeParse({ ...v, addressOwnership: 'mortgaged' }).success).toBe(false);
+    for (const o of ['owned', 'leased', 'rented']) {
+      expect(paths({ ...v, addressOwnership: o })).toEqual([]);
+    }
   });
 });
 

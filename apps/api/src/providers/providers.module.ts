@@ -40,7 +40,7 @@ const providers: Provider[] = [
     useFactory: (c: AppConfig) => {
       switch (c.drivers.storage) {
         case 'local':
-          return new LocalFsStorage();
+          return new LocalFsStorage(c.storage.localDir || undefined);
         case 'minio':
         case 's3':
           return new MinioStorage(c);

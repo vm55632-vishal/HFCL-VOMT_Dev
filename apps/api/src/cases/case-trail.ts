@@ -43,6 +43,16 @@ const GENERAL: { field: string; section: string; label: string; mask?: Mask }[] 
   { field: 'addressState', section: 'Vendor & tax', label: 'State' },
   { field: 'addressCity', section: 'Vendor & tax', label: 'City' },
   { field: 'addressPostalCode', section: 'Vendor & tax', label: 'Pin / Zip code' },
+  {
+    field: 'incorporationDate',
+    section: 'Vendor & tax',
+    label: 'Date of incorporation / commencement of business',
+  },
+  {
+    field: 'addressOwnership',
+    section: 'Vendor & tax',
+    label: 'Ownership status of the registered address',
+  },
   { field: 'contactName', section: 'Vendor contact (SPOC)', label: 'SPOC contact name' },
   { field: 'contactEmail', section: 'Vendor contact (SPOC)', label: 'SPOC email' },
   { field: 'contactPhone', section: 'Vendor contact (SPOC)', label: 'SPOC contact number' },

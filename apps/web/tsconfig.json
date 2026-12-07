@@ -16,8 +16,18 @@
     "paths": {
       "@vop/shared": ["../../packages/shared/src/index.ts"]
     },
-    "plugins": [{ "name": "next" }]
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ]
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next-hostinger/types/**/*.ts"
+  ],
   "exclude": ["node_modules"]
 }

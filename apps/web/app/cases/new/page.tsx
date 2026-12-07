@@ -15,6 +15,8 @@ import {
   categoryHasRcLimits,
   categoryIsForeign,
   MANUAL_KYC_DOC_TYPE,
+  ADDRESS_OWNERSHIPS,
+  ADDRESS_OWNERSHIP_LABELS,
   INDIAN_STATES,
   RC_LIMIT_PER_VEHICLE,
   CONSTITUTIONS,
@@ -40,6 +42,7 @@ import {
   type TeamInfo,
 } from '../../../components/TeamStructureEditor';
 import { explainValidation } from '../../../lib/validation-errors';
+import { revealInvalid } from '../../../lib/validation';
 import { Icon } from '../../../components/icons';
 import { initials } from '../../../components/DetailParts';
 import { GridToolbar, PickAllCell, PickCell, useRowPick } from '../../../components/GridSelect';
@@ -238,6 +241,10 @@ const initial = {
   kycMode: '',
   // How the vendor agreement will be signed: 'digital' (e-sign) or 'manual' ('' = not chosen yet).
   agreementMode: '',
+  // Registered address: 'owned' | 'leased' | 'rented' ('' = not answered yet).
+  addressOwnership: '',
+  // Date of incorporation / commencement of business (YYYY-MM-DD).
+  incorporationDate: '',
   bankAccount: '',
   bankName: '',
   branch: '',
@@ -437,6 +444,8 @@ function NewCaseInner() {
           signAgreement: str(c.signAgreement),
           kycMode: str(c.kycMode),
           agreementMode: str(c.agreementMode),
+          addressOwnership: str(c.addressOwnership),
+          incorporationDate: str(c.incorporationDate).slice(0, 10),
           bankAccount: str(c.bankAccount),
           bankName: str(c.bankName),
           branch: str(c.branch),
@@ -1132,6 +1141,19 @@ function NewCaseInner() {
     f.pan,
   ]);
 
+  // For a company, firm, trust or HUF the PAN's date is its date of incorporation / formation, so it
+  // fills the date when empty. A proprietor's PAN date is the person's birth date, so it is not used.
+  const panIncorporation =
+    !isForeign && f.constitution && f.constitution !== 'sole_proprietorship'
+      ? panDob(panFields?.dob)
+      : '';
+  useEffect(() => {
+    if (!panIncorporation) return;
+    setF((prev) =>
+      prev.incorporationDate ? prev : { ...prev, incorporationDate: panIncorporation },
+    );
+  }, [panIncorporation]);
+
   // The photograph (Karta of an HUF) is uploaded to the draft and malware-scanned by the API.
   const [photo, setPhoto] = useState<{ name?: string; busy: boolean; error?: string }>({
     busy: false,
@@ -1296,6 +1318,12 @@ function NewCaseInner() {
       if (gstList.length > 0 && !f.gstin.trim()) {
         return "Select the vendor's GSTIN, or choose Other to enter one.";
       }
+      if (!f.incorporationDate) {
+        return 'Enter the date of incorporation / commencement of business.';
+      }
+      if (!f.addressOwnership) {
+        return 'Choose whether the registered address is owned, leased or rented.';
+      }
       if (!f.constitution) {
         return hasGst && !constitutionEditable
           ? 'Fetch the GST details to fill in the type of constitution.'
@@ -1327,18 +1355,15 @@ function NewCaseInner() {
   // Moving forward validates the step being left, so errors surface where the field is.
   function goTo(target: number) {
     if (target > step) {
+      // Every required field on this page first: each one missing is outlined in red and the page
+      // scrolls to the first (lib/validation.ts). Then the rules that live in code.
+      if (!revealInvalid(formRef.current?.querySelector(`[data-step="${step}"]`))) {
+        setError('Fill in the highlighted fields to continue.');
+        return;
+      }
       const problem = stepProblem(step);
       if (problem) {
         setError(problem);
-        return;
-      }
-      const sel = `[data-step="${step}"]`;
-      const fields = formRef.current?.querySelectorAll<
-        HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
-      >(`${sel} input, ${sel} select, ${sel} textarea`);
-      const bad = Array.from(fields ?? []).find((el) => !el.checkValidity());
-      if (bad) {
-        bad.reportValidity();
         return;
       }
     }
@@ -1478,6 +1503,8 @@ function NewCaseInner() {
         'signAgreement',
         'kycMode',
         'agreementMode',
+        'addressOwnership',
+        'incorporationDate',
         'bankAccount',
         'bankName',
         'branch',
@@ -1544,6 +1571,57 @@ function NewCaseInner() {
       </main>
     );
   }
+
+  // Asked with the address: when the business started, and whether the premises are its own.
+  const incorporationField = (
+    <label>
+      <span>
+        Date of incorporation / commencement of business
+        <span className="req-star" aria-hidden="true">
+          *
+        </span>
+      </span>
+      <input
+        type="date"
+        required
+        max={new Date().toISOString().slice(0, 10)}
+        value={f.incorporationDate}
+        onChange={(e) => set('incorporationDate', e.target.value)}
+      />
+      {panIncorporation && f.incorporationDate === panIncorporation && (
+        <span className="field-hint">From the PAN. Change it if needed.</span>
+      )}
+    </label>
+  );
+  // Asked right where the vendor's address is shown (GST details) or entered (no GST / foreign).
+  const ownershipField = (
+    <div className="own-q" role="radiogroup" aria-labelledby="own-q-label" aria-required="true">
+      <span id="own-q-label" className="own-q__label">
+        Ownership status of the registered address?
+        <span className="req-star" aria-hidden="true">
+          *
+        </span>
+      </span>
+      <div className="own-q__opts">
+        {ADDRESS_OWNERSHIPS.map((o) => (
+          <label key={o} className={`own-q__opt${f.addressOwnership === o ? ' is-on' : ''}`}>
+            <input
+              type="radio"
+              name="addressOwnership"
+              value={o}
+              required
+              checked={f.addressOwnership === o}
+              onChange={() => set('addressOwnership', o)}
+            />
+            {ADDRESS_OWNERSHIP_LABELS[o]}
+          </label>
+        ))}
+      </div>
+      <span className="field-hint">
+        Owned by the vendor, on a long-term lease, or on rent / leave and licence.
+      </span>
+    </div>
+  );
 
   return (
     <main className="wrap">
@@ -1995,6 +2073,8 @@ function NewCaseInner() {
                           autoComplete="postal-code"
                         />
                       </label>
+                      {incorporationField}
+                      {ownershipField}
                     </div>
                   </fieldset>
                 )}
@@ -2124,6 +2204,13 @@ function NewCaseInner() {
                       </div>
                     )}
                   </div>
+                )}
+
+                {unlocked && !(noGst || isForeign) && (
+                  <>
+                    {incorporationField}
+                    {ownershipField}
+                  </>
                 )}
 
                 {msmeChk.result?.verified && msmeChk.result.details && (
@@ -2458,6 +2545,7 @@ function NewCaseInner() {
                             <input
                               type="radio"
                               name="signAgreement"
+                              required
                               checked={f.signAgreement === 'no'}
                               onChange={() =>
                                 // Not signing: how it would be executed no longer applies.
@@ -2493,6 +2581,7 @@ function NewCaseInner() {
                             <input
                               type="radio"
                               name="agreementMode"
+                              required
                               checked={f.agreementMode === 'manual'}
                               onChange={() => set('agreementMode', 'manual')}
                             />
@@ -2982,6 +3071,7 @@ function NewCaseInner() {
                         <input
                           type="radio"
                           name="kycMode"
+                          required
                           checked={f.kycMode === 'digital'}
                           onChange={() => set('kycMode', 'digital')}
                         />
@@ -2991,6 +3081,7 @@ function NewCaseInner() {
                         <input
                           type="radio"
                           name="kycMode"
+                          required
                           checked={f.kycMode === 'manual'}
                           onChange={() => set('kycMode', 'manual')}
                         />

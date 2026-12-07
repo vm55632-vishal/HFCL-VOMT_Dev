@@ -24,6 +24,7 @@ export default function DraftAgreementTask({
   const [count, setCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [guide, setGuide] = useState(false);
 
   async function send() {
     setBusy(true);
@@ -54,10 +55,26 @@ export default function DraftAgreementTask({
               : 'Upload the draft vendor agreement and send it to Legal.'}
           </p>
         </div>
-        <span className="pill pill--warn">
-          {correction ? 'Correction needed' : 'Action needed'}
-        </span>
+        {correction && <span className="pill pill--warn">Correction needed</span>}
+        <button
+          type="button"
+          className="dat__guide"
+          aria-expanded={guide}
+          aria-controls="draft-agreement-guide"
+          onClick={() => setGuide((g) => !g)}
+        >
+          <Icon name="info" size={16} />
+          {guide ? 'Hide guidelines' : 'View guidelines'}
+        </button>
       </div>
+      {guide && (
+        <ul className="dat__rules" id="draft-agreement-guide">
+          <li>Upload the draft as PDF, JPG or PNG. You can add several files.</li>
+          <li>Every file is scanned for malware before it is kept.</li>
+          <li>Choose “Send to Legal” when the draft is ready. Legal’s review starts then.</li>
+          <li>If Legal asks for a correction, their comment appears here.</li>
+        </ul>
+      )}
       {correction && (
         <div className="rv-alert rv-alert--warn dat__note" role="status">
           <Icon name="comment" size={18} />
@@ -70,6 +87,7 @@ export default function DraftAgreementTask({
         caseId={caseId}
         docType={DRAFT_AGREEMENT_DOC_TYPE}
         what="the draft agreement"
+        split
         onCount={setCount}
       />
       {error && (

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { DRAFT_AGREEMENT_DOC_TYPE, vendorDisplayName } from '@vop/shared';
@@ -21,9 +21,11 @@ import FcuFindings, {
 import DocLink from '../../../components/DocLink';
 import DraftAgreementTask from '../../../components/DraftAgreementTask';
 import AgreementExecution, { type AgreementView } from '../../../components/AgreementExecution';
+import { CaseAside, CaseHero, CaseSteps, caseStatus } from '../../../components/CaseOverview';
 import CaseAuditTrail from '../../../components/CaseAuditTrail';
 import DecisionDialog from '../../../components/DecisionDialog';
 import { DeleteFileDialog } from '../../../components/ConfirmDialog';
+import { markQuestion, revealInvalid, scrollToFirstInvalid } from '../../../lib/validation';
 import {
   Card,
   Field,
@@ -54,6 +56,7 @@ interface Activity {
   fromStage: string | null;
   toStage: string | null;
   note: string | null;
+  actorName?: string | null;
 }
 type Doc = CaseFile;
 interface CaseDetail {
@@ -61,6 +64,9 @@ interface CaseDetail {
   ref: string;
   createdById: string;
   onBehalfOfId?: string | null;
+  proposerName?: string | null;
+  createdAt?: string;
+  dueAt?: string | null;
   legalName: string;
   tradeName: string | null;
   constitution?: string | null;
@@ -132,9 +138,9 @@ const NEEDS_NOTE = new Set(['return', 'reject', 'hold', 'reopen']);
 // The proposer / full case view is organised into tabs.
 type CaseTab = 'overview' | 'files' | 'audit';
 const CASE_TABS: { id: CaseTab; label: string; icon: string }[] = [
-  { id: 'overview', label: 'Overview', icon: 'layers' },
-  { id: 'files', label: 'Files', icon: 'folder' },
-  { id: 'audit', label: 'Audit trail', icon: 'list' },
+  { id: 'overview', label: 'Overview', icon: 'grid' },
+  { id: 'files', label: 'Files', icon: 'doc' },
+  { id: 'audit', label: 'Audit Trail', icon: 'clock' },
 ];
 
 export default function CaseDetail() {
@@ -149,8 +155,8 @@ export default function CaseDetail() {
   // Legal's review of the agreement: fine, or needs correction (then a comment is required).
   const [legalReview, setLegalReview] = useState<'' | 'ok' | 'correction'>('');
   const [legalNote, setLegalNote] = useState('');
-  const [legalTried, setLegalTried] = useState(false);
   const [legalBusy, setLegalBusy] = useState(false);
+  const legalRef = useRef<HTMLElement>(null);
   // "View full details" popup + the FCU findings form.
   const [showDetails, setShowDetails] = useState(false);
   const [fcuForm, setFcuForm] = useState<FcuForm>(emptyFcuForm);
@@ -308,14 +314,15 @@ export default function CaseDetail() {
   }
   /** Legal: approve (comment optional), or send the agreement back for correction (comment required). */
   async function legalSubmit() {
-    setLegalTried(true);
-    if (!legalReview) {
-      setMsg('Answer whether the agreement needs any correction.');
+    // The question (and, for a correction, the comment) are required fields: anything missing is
+    // outlined in red and scrolled to (lib/validation.ts).
+    if (!revealInvalid(legalRef.current)) {
+      setMsg(null);
       return;
     }
     const note = legalNote.trim();
     if (legalReview === 'correction' && !note) {
-      setMsg('Add a comment saying what needs correcting.');
+      markQuestion(legalRef.current?.querySelector('.lgr-note') ?? null, 'This field is required.');
       return;
     }
     setLegalBusy(true);
@@ -487,6 +494,7 @@ export default function CaseDetail() {
     const payload = fcuPayload();
     if (!payload || !fcuReady) {
       setMsg('Complete the highlighted items before approving.');
+      scrollToFirstInvalid();
       return;
     }
     setMsg(null);
@@ -695,7 +703,7 @@ export default function CaseDetail() {
           )}
 
           {myStage === 'legal' && (
-            <section className="vdm__card rv-card--form">
+            <section ref={legalRef} className="vdm__card rv-card--form">
               <h3 className="vdm__cardtitle">
                 <span className="vdm__ico">
                   <Icon name="check" size={16} />
@@ -715,6 +723,7 @@ export default function CaseDetail() {
                     <input
                       type="radio"
                       name="legalReview"
+                      required
                       checked={legalReview === 'ok'}
                       onChange={() => setLegalReview('ok')}
                     />
@@ -724,6 +733,7 @@ export default function CaseDetail() {
                     <input
                       type="radio"
                       name="legalReview"
+                      required
                       checked={legalReview === 'correction'}
                       onChange={() => setLegalReview('correction')}
                     />
@@ -731,7 +741,6 @@ export default function CaseDetail() {
                   </label>
                 </div>
               </div>
-              {legalTried && !legalReview && <p className="field-err">Choose one.</p>}
               {legalReview && (
                 <label className="lgr-note">
                   <span>
@@ -743,7 +752,7 @@ export default function CaseDetail() {
                     value={legalNote}
                     maxLength={2000}
                     rows={4}
-                    aria-invalid={legalTried && legalReview === 'correction' && !legalNote.trim()}
+                    required={legalReview === 'correction'}
                     placeholder={
                       legalReview === 'correction'
                         ? 'Clauses to change, missing terms, wrong details…'
@@ -751,9 +760,6 @@ export default function CaseDetail() {
                     }
                     onChange={(e) => setLegalNote(e.target.value)}
                   />
-                  {legalTried && legalReview === 'correction' && !legalNote.trim() && (
-                    <span className="field-err">A comment is required.</span>
-                  )}
                 </label>
               )}
               {legalReview && (
@@ -899,55 +905,91 @@ export default function CaseDetail() {
     .find((a) => /_sendback$|^return$|infosec_returned/.test(a.action));
   const canEditDraft = isOwner && (c.stage === 'draft' || sentBack);
 
+  // Where the case is waiting now, for the timeline and the facts beside the page.
+  const openStages = terminal
+    ? []
+    : c.stage === 'review'
+      ? reviewStages.filter((s) => !['approved', 'rejected'].includes(c.stages?.[s]?.status ?? ''))
+      : approvalLevels.includes(c.stage) || c.stage === 'sap'
+        ? [c.stage]
+        : [];
+  const goTo = (elementId: string) =>
+    document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  // The one thing this proposer has to do next, if any.
+  const signedDue = isOwner && agreementState?.status === 'awaiting_upload';
+  const linkDue = isOwner && !!agreementState?.canRetrigger;
+  const task = canEditDraft
+    ? {
+        text: 'A reviewer asked for changes. Edit the case and submit it again.',
+        button: 'Edit & Resubmit',
+        icon: 'pencil',
+        onClick: () => router.push(`/cases/new?id=${c.id}`),
+      }
+    : draftAgreementDue && isOwner
+      ? {
+          text:
+            c.stages?.legal?.decision === 'correction'
+              ? 'Legal asked for a correction. Upload the corrected draft and send it again.'
+              : 'Upload draft vendor agreement and send it to Legal.',
+          button: 'Upload Agreement',
+          icon: 'cloudUp',
+          onClick: () => goTo('draft-agreement'),
+        }
+      : signedDue
+        ? {
+            text: 'Legal approved the agreement. Upload the signed copy.',
+            button: 'Upload Signed Agreement',
+            icon: 'cloudUp',
+            onClick: () => goTo('agreement'),
+          }
+        : linkDue
+          ? {
+              text: 'The agreement was not signed by everyone. Send a new signing link.',
+              button: 'Go to Agreement',
+              icon: 'mail',
+              onClick: () => goTo('agreement'),
+            }
+          : null;
+
   return (
-    <main className="wrap">
-      <p className="crumbs">
-        <Link href="/cases">Cases</Link>
-      </p>
-      <div className="topbar">
-        <div>
-          <h1>{vendorName}</h1>
-          <p className="lead">
-            <code>{c.ref}</code> · stage{' '}
-            <span className="pill">
-              {c.stage}
-              {c.onHold ? ' · hold' : ''}
-            </span>
-            {c.vendorCode && (
-              <>
-                {' '}
-                · vendor <code>{c.vendorCode}</code>
-              </>
+    <main className="wrap casev">
+      <CaseHero
+        name={vendorName}
+        caseRef={c.ref}
+        status={caseStatus({ stage: c.stage, onHold: c.onHold, sentBack })}
+        vendorCode={c.vendorCode}
+        createdAt={c.createdAt}
+        proposer={c.proposerName}
+        vendorType={categoryText}
+        actions={
+          <>
+            {canEditDraft && (
+              <Link className="btn btn--sm" href={`/cases/new?id=${c.id}`}>
+                Edit &amp; resubmit
+              </Link>
             )}
-          </p>
-        </div>
-        <div className="req__actions">
-          {canEditDraft && (
-            <Link className="btn btn--sm" href={`/cases/new?id=${c.id}`}>
-              Edit &amp; resubmit
-            </Link>
-          )}
-          {actions.map((a) => (
-            <button
-              key={a}
-              className={`btn btn--sm${a === 'reject' ? ' btn--ghost' : ''}`}
-              onClick={() => void act(a)}
-            >
-              {a}
-            </button>
-          ))}
-          {c.stage === 'approved' && c.vendorStatus === 'ACTIVE' && (
-            <button className="btn btn--sm btn--ghost" onClick={() => void lifecycle('block')}>
-              block vendor
-            </button>
-          )}
-          {c.stage === 'approved' && c.vendorStatus === 'BLOCKED' && (
-            <button className="btn btn--sm" onClick={() => void lifecycle('reactivate')}>
-              reactivate
-            </button>
-          )}
-        </div>
-      </div>
+            {actions.map((a) => (
+              <button
+                key={a}
+                className={`btn btn--sm${a === 'reject' ? ' btn--ghost' : ''}`}
+                onClick={() => void act(a)}
+              >
+                {a}
+              </button>
+            ))}
+            {c.stage === 'approved' && c.vendorStatus === 'ACTIVE' && (
+              <button className="btn btn--sm btn--ghost" onClick={() => void lifecycle('block')}>
+                block vendor
+              </button>
+            )}
+            {c.stage === 'approved' && c.vendorStatus === 'BLOCKED' && (
+              <button className="btn btn--sm" onClick={() => void lifecycle('reactivate')}>
+                reactivate
+              </button>
+            )}
+          </>
+        }
+      />
       {sentBack && (
         <div className="namematch namematch--warn">
           <strong>Changes requested</strong>
@@ -981,131 +1023,142 @@ export default function CaseDetail() {
         </p>
       )}
 
-      <div className="tabs" role="tablist" aria-label="Case sections">
-        {CASE_TABS.map((t) => {
-          const count = t.id === 'files' ? docs.length : undefined;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              id={`casetab-${t.id}`}
-              aria-selected={tab === t.id}
-              aria-controls={`casepanel-${t.id}`}
-              className={`tab${tab === t.id ? ' is-active' : ''}`}
-              onClick={() => setTab(t.id)}
+      <div className={`casev__grid${tab === 'overview' ? '' : ' casev__grid--full'}`}>
+        <div className="casev__main">
+          <CaseSteps
+            stage={c.stage}
+            stages={c.stages ?? {}}
+            reviewStages={reviewStages}
+            sequence={approvalLevels}
+          />
+          <div className="tabs" role="tablist" aria-label="Case sections">
+            {CASE_TABS.map((t) => {
+              const count = t.id === 'files' ? docs.length : undefined;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  id={`casetab-${t.id}`}
+                  aria-selected={tab === t.id}
+                  aria-controls={`casepanel-${t.id}`}
+                  className={`tab${tab === t.id ? ' is-active' : ''}`}
+                  onClick={() => setTab(t.id)}
+                >
+                  <Icon name={t.icon} size={16} />
+                  {t.label}
+                  {count != null && <span className="tab__count">{count}</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            role="tabpanel"
+            id="casepanel-overview"
+            aria-labelledby="casetab-overview"
+            hidden={tab !== 'overview'}
+          >
+            {(c.stage === 'review' ||
+              approvalLevels.includes(c.stage) ||
+              c.stage === 'sap' ||
+              c.stage === 'approved' ||
+              c.stage === 'rejected' ||
+              c.stage === 'cancelled') &&
+              reviewStages.length > 0 && (
+                <ParallelReview
+                  stages={c.stages ?? {}}
+                  reviewStages={reviewStages}
+                  caseStage={c.stage}
+                  approvalLevels={approvalLevels}
+                />
+              )}
+
+            {draftAgreementDue && isOwner && (
+              <DraftAgreementTask
+                caseId={c.id}
+                correction={
+                  c.stages?.legal?.decision === 'correction' && c.stages.legal.remark
+                    ? { note: c.stages.legal.remark, by: c.stages.legal.actionedByName }
+                    : null
+                }
+                onSent={async (ref) => {
+                  setMsg(`${ref}: draft agreement sent to Legal.`);
+                  await load();
+                }}
+              />
+            )}
+
+            <AgreementExecution caseId={c.id} onState={setAgreementState} />
+
+            <Card
+              title="Vendor details"
+              icon="building"
+              aside={
+                <div className="req__actions">
+                  {roles.includes('fcu') && (
+                    <Link className="btn btn--sm btn--ghost" href={`/cases/${c.id}/kyc`}>
+                      Digi KYC & risk checks
+                    </Link>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn--sm btn--ghost"
+                    onClick={() => setShowDetails(true)}
+                  >
+                    View full details
+                  </button>
+                </div>
+              }
             >
-              <Icon name={t.icon} size={16} />
-              {t.label}
-              {count != null && <span className="tab__count">{count}</span>}
-            </button>
-          );
-        })}
-      </div>
+              <Field label="Legal name" value={c.legalName} />
+              <Field label="Trade name" value={c.tradeName} />
+              <Field label="Vendor sub-category" value={categoryText} />
+              <Field label="Business address" value={c.businessAddress} wide />
+              <Field label="PAN" value={c.pan} mono />
+              <Field label="GSTIN" value={c.gstin || 'No GST registration'} mono={!!c.gstin} />
+              <Field label="Contact" value={c.contactEmail} />
+              <Field label="Bank account" value={c.bankAccount} mono />
+              <Field label="IFSC" value={c.ifsc} mono />
+              {c.justification && <Field label="Justification" value={c.justification} wide />}
+            </Card>
+            {vendorModal}
+          </div>
 
-      <div
-        role="tabpanel"
-        id="casepanel-overview"
-        aria-labelledby="casetab-overview"
-        hidden={tab !== 'overview'}
-      >
-        {(c.stage === 'review' ||
-          approvalLevels.includes(c.stage) ||
-          c.stage === 'sap' ||
-          c.stage === 'approved' ||
-          c.stage === 'rejected' ||
-          c.stage === 'cancelled') &&
-          reviewStages.length > 0 && (
-            <ParallelReview
-              stages={c.stages ?? {}}
-              reviewStages={reviewStages}
-              caseStage={c.stage}
-              approvalLevels={approvalLevels}
+          <div
+            role="tabpanel"
+            id="casepanel-files"
+            aria-labelledby="casetab-files"
+            hidden={tab !== 'files'}
+          >
+            <CaseFiles
+              caseId={c.id}
+              files={docs}
+              canUpload={perms.includes('document:upload')}
+              onChanged={load}
             />
-          )}
+          </div>
 
-        {draftAgreementDue && isOwner && (
-          <DraftAgreementTask
-            caseId={c.id}
-            correction={
-              c.stages?.legal?.decision === 'correction' && c.stages.legal.remark
-                ? { note: c.stages.legal.remark, by: c.stages.legal.actionedByName }
-                : null
-            }
-            onSent={async (ref) => {
-              setMsg(`${ref}: draft agreement sent to Legal.`);
-              await load();
-            }}
+          <div
+            role="tabpanel"
+            id="casepanel-audit"
+            aria-labelledby="casetab-audit"
+            hidden={tab !== 'audit'}
+          >
+            <CaseAuditTrail caseId={c.id} active={tab === 'audit'} />
+          </div>
+        </div>
+        {tab === 'overview' && (
+          <CaseAside
+            task={task}
+            activity={c.activity}
+            stages={c.stages ?? {}}
+            stage={c.stage}
+            openStages={openStages}
+            dueAt={terminal ? null : c.dueAt}
+            onViewAll={() => setTab('audit')}
           />
         )}
-
-        <AgreementExecution caseId={c.id} />
-
-        <section className="card">
-          <div className="card__head">
-            <h2>Vendor details</h2>
-            <div className="req__actions">
-              {roles.includes('fcu') && (
-                <Link className="btn btn--sm btn--ghost" href={`/cases/${c.id}/kyc`}>
-                  Digi KYC & risk checks
-                </Link>
-              )}
-              <button
-                type="button"
-                className="btn btn--sm btn--ghost"
-                onClick={() => setShowDetails(true)}
-              >
-                View full details
-              </button>
-            </div>
-          </div>
-          {vendorModal}
-          <div className="grid2">
-            <div>
-              Legal name <strong>{c.legalName}</strong>
-            </div>
-            <div>Trade name {c.tradeName ?? '-'}</div>
-            <div className="span2">Business address {c.businessAddress ?? '-'}</div>
-            <div>
-              GSTIN <code>{c.gstin ?? '-'}</code>
-            </div>
-            <div>Contact {c.contactEmail ?? '-'}</div>
-            <div>
-              PAN <code>{c.pan ?? '-'}</code>
-            </div>
-            <div>
-              IFSC <code>{c.ifsc ?? '-'}</code>
-            </div>
-            <div>
-              Bank a/c <code>{c.bankAccount ?? '-'}</code>
-            </div>
-          </div>
-          <p className="muted">Category: {categoryText}</p>
-          {c.justification && <p>{c.justification}</p>}
-        </section>
-      </div>
-
-      <div
-        role="tabpanel"
-        id="casepanel-files"
-        aria-labelledby="casetab-files"
-        hidden={tab !== 'files'}
-      >
-        <CaseFiles
-          caseId={c.id}
-          files={docs}
-          canUpload={perms.includes('document:upload')}
-          onChanged={load}
-        />
-      </div>
-
-      <div
-        role="tabpanel"
-        id="casepanel-audit"
-        aria-labelledby="casetab-audit"
-        hidden={tab !== 'audit'}
-      >
-        <CaseAuditTrail caseId={c.id} active={tab === 'audit'} />
       </div>
     </main>
   );

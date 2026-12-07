@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MANUAL_KYC_DOC_TYPE } from '@vop/shared';
-import { apiFetch, apiUpload, ApiError } from '../lib/api';
+import { apiFetch, apiUpload, ApiError, API_BASE } from '../lib/api';
+import { DeleteFileDialog } from './ConfirmDialog';
+import DocLink from './DocLink';
 import { Icon } from './icons';
 
 interface KycDoc {
@@ -12,6 +14,7 @@ interface KycDoc {
   status: string;
   docType: string;
   canRemove?: boolean;
+  createdAt?: string;
 }
 
 const size = (n: number) =>
@@ -31,6 +34,7 @@ export default function ManualKycDocs({
   readOnly = false,
   docType = MANUAL_KYC_DOC_TYPE,
   what = 'the KYC documents',
+  split = false,
 }: {
   caseId: string;
   /** Runs before an upload, e.g. to save the draft first. */
@@ -42,7 +46,10 @@ export default function ManualKycDocs({
   docType?: string;
   /** What is being uploaded, for the prompts (e.g. "the signed agreement"). */
   what?: string;
+  /** Case page layout: the drop area and the uploaded files side by side. */
+  split?: boolean;
 }) {
+  const [deleting, setDeleting] = useState<KycDoc | null>(null);
   const [docs, setDocs] = useState<KycDoc[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,19 +95,91 @@ export default function ManualKycDocs({
 
   async function remove(id: string) {
     setError(null);
+    let failed: string | null = null;
     try {
       await apiFetch(`/cases/${caseId}/documents/remove`, {
         method: 'POST',
         body: JSON.stringify({ ids: [id] }),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not remove the file.');
+      failed = err instanceof Error ? err.message : 'Could not remove the file.';
     }
     await load();
+    return failed;
   }
 
+  const splitFiles = (
+    <div className="upl">
+      <h3 className="upl__title">
+        Uploaded {docs.length === 1 ? 'file' : 'files'}
+        {docs.length > 1 && ` (${docs.length})`}
+      </h3>
+      {docs.length === 0 ? (
+        <p className="upl__none">No file yet. Add at least one to continue.</p>
+      ) : (
+        <ul className="upl__list">
+          {docs.map((d) => (
+            <li key={d.id}>
+              <span className="upl__type" aria-hidden="true">
+                {(d.filename.split('.').pop() ?? '').slice(0, 4).toUpperCase()}
+              </span>
+              <span className="upl__text">
+                <strong title={d.filename}>{d.filename}</strong>
+                <small>
+                  {d.createdAt &&
+                    `Uploaded on ${new Date(d.createdAt).toLocaleString('en-IN', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })} · `}
+                  {size(d.sizeBytes)}
+                  {d.status !== 'CLEAN' && ` · ${d.status.toLowerCase()}`}
+                </small>
+              </span>
+              {d.status === 'CLEAN' && (
+                <DocLink
+                  className="upl__btn"
+                  href={`${API_BASE}/cases/${caseId}/documents/${d.id}/download`}
+                  filename={d.filename}
+                  title={`Open ${d.filename}`}
+                >
+                  <Icon name="eye" size={18} />
+                  <span className="sr-only">Open {d.filename}</span>
+                </DocLink>
+              )}
+              {!readOnly && d.canRemove && (
+                <button
+                  type="button"
+                  className="upl__btn upl__btn--danger"
+                  aria-label={`Delete ${d.filename}`}
+                  title="Delete"
+                  onClick={() => setDeleting(d)}
+                >
+                  <Icon name="trash" size={18} />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {deleting && (
+        <DeleteFileDialog
+          filename={deleting.filename}
+          onCancel={() => setDeleting(null)}
+          onConfirm={async () => {
+            const failed = await remove(deleting.id);
+            if (!failed) setDeleting(null);
+            return failed;
+          }}
+        />
+      )}
+    </div>
+  );
+
   return (
-    <div className="mkyc">
+    <div className={`mkyc${split ? ' mkyc--split' : ''}`}>
       {!readOnly && (
         <label
           className={`cf-drop${over ? ' is-over' : ''}`}
@@ -127,7 +206,7 @@ export default function ManualKycDocs({
             }}
           />
           <span className="cf-drop__icon" aria-hidden="true">
-            <Icon name="upload" size={22} />
+            <Icon name={split ? 'cloudUp' : 'upload'} size={split ? 30 : 22} />
           </span>
           <span>
             {busy ? (
@@ -149,7 +228,9 @@ export default function ManualKycDocs({
           {error}
         </p>
       )}
-      {docs.length > 0 ? (
+      {split ? (
+        splitFiles
+      ) : docs.length > 0 ? (
         <ul className="mkyc__list">
           {docs.map((d) => (
             <li key={d.id}>
@@ -168,7 +249,7 @@ export default function ManualKycDocs({
                   type="button"
                   className="cf-x"
                   aria-label={`Remove ${d.filename}`}
-                  onClick={() => void remove(d.id)}
+                  onClick={() => void remove(d.id).then(setError)}
                 >
                   <Icon name="close" size={16} />
                 </button>

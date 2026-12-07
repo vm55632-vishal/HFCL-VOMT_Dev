@@ -52,7 +52,7 @@ export const ROLES: Record<RoleKey, RoleDefinition> = {
     key: RoleKey.PlatformAdmin,
     label: 'Platform Admin',
     description:
-      'Product admin: every case (with its documents), access requests, users, roles, companies, categories, workflows, FCU vendors and the audit logs.',
+      'Product admin: every case (with its documents), access requests, users, roles, companies, categories, workflows, FCU vendors, branding and the audit logs.',
     builtIn: true,
     permissions: [
       P.UserRead,
@@ -62,6 +62,7 @@ export const ROLES: Record<RoleKey, RoleDefinition> = {
       P.RoleManage,
       P.SettingsRead,
       P.SettingsManage,
+      P.BrandingManage,
       P.AccessReviewRun,
       P.RegistrationApprove,
       P.DelegationManage,

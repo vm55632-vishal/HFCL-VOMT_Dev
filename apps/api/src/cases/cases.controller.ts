@@ -31,6 +31,7 @@ import {
   managementRole,
   personFieldRequired,
   categoryIsForeign,
+  ADDRESS_OWNERSHIPS,
 } from '@vop/shared';
 import { CurrentUser, type AuthUser } from '../auth/auth-user';
 import { RequirePermissions } from '../authz/permissions.decorator';
@@ -162,6 +163,8 @@ const draftSchema = z
     signAgreement: optStr(3),
     kycMode: optStr(10),
     agreementMode: optStr(10),
+    addressOwnership: optStr(10),
+    incorporationDate: optStr(10),
     bankAccount: optStr(30),
     bankName: optStr(200),
     branch: optStr(200),
@@ -269,6 +272,16 @@ export const createSchema = z
     kycMode: z.enum(['digital', 'manual']).optional(),
     /** How the vendor agreement will be signed: digitally (e-sign) or manually. */
     agreementMode: z.enum(['digital', 'manual']).optional(),
+    /** Registered address: owned, leased or rented (required on submit). */
+    addressOwnership: z.enum(ADDRESS_OWNERSHIPS).optional(),
+    /** Date of incorporation / commencement of business (required on submit). */
+    incorporationDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter the date of incorporation / commencement of business.')
+      .refine((d) => !Number.isNaN(Date.parse(d)) && new Date(d) <= new Date(), {
+        message: 'The date of incorporation / commencement of business cannot be in the future.',
+      })
+      .optional(),
     bankAccount: z.string().optional(),
     bankName: z.string().optional(),
     branch: z.string().optional(),
@@ -381,6 +394,20 @@ export const createSchema = z
         code: z.ZodIssueCode.custom,
         path: ['natureOfService'],
         message: 'Enter the type of services.',
+      });
+    }
+    if (!v.incorporationDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['incorporationDate'],
+        message: 'Enter the date of incorporation / commencement of business.',
+      });
+    }
+    if (!v.addressOwnership) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['addressOwnership'],
+        message: 'Choose whether the registered address is owned, leased or rented.',
       });
     }
     // No GST registration: the address is not available from the GST registry, so it must be given.
@@ -579,8 +606,18 @@ export class CasesController {
     @Query('ref') ref?: string,
     @Query('status') status?: string,
     @Query('from') from?: string,
+    @Query('search') search?: string,
   ) {
-    return this.cases.list(actor, { stage, tier, q, queue, ref, status, from: parseFrom(from) });
+    return this.cases.list(actor, {
+      stage,
+      tier,
+      q,
+      queue,
+      ref,
+      status,
+      from: parseFrom(from),
+      search,
+    });
   }
 
   @Get(':id/audit-trail')

@@ -18,6 +18,7 @@ import {
   maskPan,
   rcLimitsFromVehicles,
   categoryHasRcLimits,
+  isAddressOwnership,
   categoryIsForeign,
   MANUAL_KYC_DOC_TYPE,
   DRAFT_AGREEMENT_DOC_TYPE,
@@ -298,6 +299,10 @@ export interface CaseCreateInput {
   kycMode?: 'digital' | 'manual' | string;
   /** How the vendor agreement will be signed: digitally (e-sign) or manually. Used later on. */
   agreementMode?: 'digital' | 'manual' | string;
+  /** Registered address: owned, leased or rented. */
+  addressOwnership?: string;
+  /** Date of incorporation / commencement of business (YYYY-MM-DD). */
+  incorporationDate?: string;
   bankAccount?: string;
   bankName?: string;
   branch?: string;
@@ -332,6 +337,13 @@ export interface DuplicateFlag {
   field: string;
   ref: string;
   legalName: string;
+}
+
+/** A YYYY-MM-DD string as a date-only value (midnight UTC); anything else is null. */
+function dateOnly(v?: string | null): Date | null {
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 /** Legal's stage status while the proposer still has to send the draft agreement. */
@@ -541,6 +553,8 @@ export class CasesService {
         input.agreementMode === 'manual' || input.agreementMode === 'digital'
           ? input.agreementMode
           : null,
+      addressOwnership: isAddressOwnership(input.addressOwnership) ? input.addressOwnership : null,
+      incorporationDate: dateOnly(input.incorporationDate),
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
       bankAccountEnc: input.bankAccount
@@ -778,11 +792,16 @@ export class CasesService {
       delete out[rel];
     }
     // Resolve the reviewer name for each actioned stage, so the UI can show "Reviewed by …".
+    // The same lookup names the proposer and whoever did each step in the activity timeline.
+    const activity = (c.activity as { actorId: string | null }[] | undefined) ?? [];
+    const proposerId = (c.onBehalfOfId ?? c.createdById) as string | null | undefined;
     const actorIds = [
       ...new Set(
-        Object.values(stages)
-          .map((s) => s?.actionedById as string | undefined)
-          .filter((v): v is string => !!v),
+        [
+          ...Object.values(stages).map((s) => s?.actionedById as string | null | undefined),
+          ...activity.map((a) => a.actorId),
+          proposerId,
+        ].filter((v): v is string => !!v),
       ),
     ];
     const namesDone: Promise<void> = actorIds.length
@@ -795,6 +814,11 @@ export class CasesService {
                 s.actionedByName = nameById.get(s.actionedById as string) ?? null;
               }
             }
+            out.proposerName = (proposerId && nameById.get(proposerId)) || null;
+            out.activity = activity.map((a) => ({
+              ...a,
+              actorName: (a.actorId && nameById.get(a.actorId)) || null,
+            }));
           })
       : Promise.resolve();
     namesDone.catch(() => undefined);
@@ -874,6 +898,10 @@ export class CasesService {
     delete out.gstinBlindIndex;
     delete out.signatoryPanEnc;
     delete out.signatoryPanBlindIndex;
+    // A date-only column: send it back as YYYY-MM-DD, as the form gives it.
+    if (out.incorporationDate instanceof Date) {
+      out.incorporationDate = out.incorporationDate.toISOString().slice(0, 10);
+    }
 
     // PAN, bank account and signatory PAN are revealed only to viewers holding VendorViewSensitive
     // (granted to the proposer and the review roles); everyone else sees the masked form. Every
@@ -2029,6 +2057,8 @@ export class CasesService {
         input.agreementMode === 'manual' || input.agreementMode === 'digital'
           ? input.agreementMode
           : null,
+      addressOwnership: isAddressOwnership(input.addressOwnership) ? input.addressOwnership : null,
+      incorporationDate: dateOnly(input.incorporationDate),
       bankName: t(input.bankName),
       branch: t(input.branch),
       businessUnit: t(input.businessUnit),
@@ -2369,6 +2399,8 @@ export class CasesService {
         input.agreementMode === 'manual' || input.agreementMode === 'digital'
           ? input.agreementMode
           : null,
+      addressOwnership: isAddressOwnership(input.addressOwnership) ? input.addressOwnership : null,
+      incorporationDate: dateOnly(input.incorporationDate),
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
       businessUnit: input.businessUnit ?? null,
@@ -2735,6 +2767,8 @@ export class CasesService {
       stage?: string;
       tier?: string;
       q?: string;
+      /** One box for everything: matches the case ID, or the vendor's legal or trade name. */
+      search?: string;
       queue?: string;
       ref?: string;
       status?: string;
@@ -2800,6 +2834,13 @@ export class CasesService {
     const refQuery = filters.ref?.trim().slice(0, 40);
     if (refQuery) where.ref = { contains: likeEscape(refQuery), mode: 'insensitive' };
     // The vendor name lives on case_general now.
+    const search = filters.search?.trim().slice(0, 80);
+    if (search) {
+      const like = { contains: likeEscape(search), mode: 'insensitive' as const };
+      and.push({
+        OR: [{ ref: like }, { general: { legalName: like } }, { general: { tradeName: like } }],
+      });
+    }
     if (filters.q) {
       where.general = { legalName: { contains: likeEscape(filters.q), mode: 'insensitive' } };
     }
@@ -2826,6 +2867,7 @@ export class CasesService {
       canManage: isAdmin || isCaseOwner({ ...r, onBehalfOfId }, actor.id),
       legalName: general?.legalName ?? '',
       tradeName: general?.tradeName || general?.legalName || '',
+      constitution: general?.constitution ?? null,
       subCategoryName: r.subCategoryKey ? (names.get(r.subCategoryKey) ?? null) : null,
     }));
   }
@@ -2850,7 +2892,7 @@ export class CasesService {
         createdById: true,
         onBehalfOfId: true,
         createdAt: true,
-        general: { select: { legalName: true, tradeName: true } },
+        general: { select: { legalName: true, tradeName: true, constitution: true } },
         legalStage: { select: { status: true } },
         agreement: { select: { status: true } },
       },

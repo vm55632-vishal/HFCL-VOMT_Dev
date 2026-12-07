@@ -3,6 +3,7 @@ import { newId } from '@vop/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { EMAIL_PROVIDER, type EmailProvider } from '../providers/contracts';
 import { PinoLoggerService } from '../common/logging/logger.service';
+import { BrandingService } from '../branding/branding.service';
 
 /**
  * In-app + email notifications. Templated, and deliberately free of sensitive data (no PAN/bank
@@ -14,6 +15,7 @@ export class NotificationsService {
     private readonly prisma: PrismaService,
     @Inject(EMAIL_PROVIDER) private readonly email: EmailProvider,
     private readonly logger: PinoLoggerService,
+    private readonly branding: BrandingService,
   ) {}
 
   async notify(userId: string, type: string, message: string, link?: string): Promise<void> {
@@ -26,10 +28,13 @@ export class NotificationsService {
     });
     if (user?.email) {
       try {
+        // In the client's brand: logo, colours, sender name and their domain for the link.
+        const brand = await this.branding.get();
         await this.email.send({
+          from: await this.branding.sender(),
           to: user.email,
-          subject: `VOP notification: ${type}`,
-          html: `<p>${message}</p><p>Sign in to the Vendor Onboarding Platform for details.</p>`,
+          subject: `${brand.appName}: ${message.length > 80 ? `${message.slice(0, 77)}…` : message}`,
+          html: await this.branding.emailHtml({ heading: brand.appName, message, link }),
           text: message,
         });
       } catch (err) {

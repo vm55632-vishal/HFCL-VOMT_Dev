@@ -126,6 +126,13 @@ const SECTIONS: { title: string; tiles: Tile[] }[] = [
           len(apiFetch<unknown[]>('/workflows')).then((n) => ({ value: n, label: 'workflows' })),
       },
       {
+        href: '/admin/branding',
+        title: 'Branding',
+        text: 'Logo, colours, sign-in page, fonts and emails for the client brand.',
+        icon: 'palette',
+        perm: 'branding:manage',
+      },
+      {
         href: '/admin/fcu-vendors',
         title: 'FCU vendors',
         text: 'Field-verification agencies by state, and their users.',

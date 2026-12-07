@@ -1,0 +1,359 @@
+/* ==========================================================================
+   DENSITY: sizes tuned so the dashboard fits on one screen at common laptop and
+   desktop sizes (1366 to 1920 wide), matching the Hero FinCorp reference layout.
+   Loaded after theme.css; only sizes and spacing live here, never colours.
+   ========================================================================== */
+
+/* Everything sized in rem gets a little smaller app-wide. */
+html {
+  font-size: 15px;
+}
+body {
+  font-size: 14px;
+}
+
+/* Shell */
+.sidebar {
+  width: 232px;
+  padding: 18px 12px 14px;
+}
+.sidebar__top {
+  padding: 0 8px 18px;
+}
+.sidebar__nav {
+  gap: 12px;
+}
+.sidebar__link {
+  gap: 12px;
+  padding: 10px 13px;
+  font-size: 0.92rem;
+}
+.sidebar__link.is-active {
+  font-weight: 700;
+}
+.sidebar__wave {
+  bottom: 88px;
+  height: 130px;
+}
+.sidebar__avatar {
+  width: 36px;
+  height: 36px;
+}
+.appheader {
+  height: 64px;
+  padding: 0 24px;
+}
+.appsearch {
+  height: 42px;
+}
+.iconbtn {
+  width: 38px;
+  height: 38px;
+}
+.entity-switch {
+  height: 38px;
+}
+.wrap {
+  padding: 16px 22px 36px;
+}
+.wrap.dash {
+  max-width: none;
+}
+.footer {
+  padding: 12px 22px;
+}
+
+/* Banner */
+.dhero {
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) auto;
+  align-items: stretch;
+  min-height: 150px;
+  margin-bottom: 14px;
+  padding: 0 26px 0 30px;
+  border-radius: 18px;
+  border-color: color-mix(in srgb, var(--brand-sidebar-active) 22%, #fff);
+  background:
+    radial-gradient(90% 140% at 0% 0%, #ffffff 0%, transparent 60%),
+    linear-gradient(105deg, #fbfffa 0%, var(--brand-tint) 48%, var(--brand-tint-deep) 100%);
+}
+.dhero__text {
+  padding: 22px 0;
+}
+.dhero__flick {
+  top: 24px;
+  height: 20px;
+}
+.dhero h1 {
+  margin-bottom: 6px;
+  font-size: clamp(1.35rem, 1rem + 1vw, 1.85rem);
+}
+.dhero p {
+  margin-bottom: 14px;
+  font-size: 0.98rem;
+}
+.dhero__cta {
+  padding: 10px 20px;
+}
+.dhero__art {
+  align-self: end;
+  max-width: 400px;
+  max-height: 160px;
+}
+.dhero__photo {
+  align-self: stretch;
+  justify-self: stretch;
+  width: 100%;
+  height: 100%;
+  min-height: 150px;
+  max-height: 190px;
+  object-fit: cover;
+  object-position: center 30%;
+  /* Fades into the banner at both sides. */
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 18%, #000 82%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 18%, #000 82%, transparent 100%);
+}
+.dhero__tagline {
+  font-size: clamp(1rem, 0.85rem + 0.5vw, 1.35rem);
+}
+
+/* KPI cards */
+.kpis2 {
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.kpi2 {
+  min-height: 104px;
+  gap: 12px;
+  padding: 14px 16px 34px;
+  border-radius: 16px;
+}
+.kpi2__icon {
+  width: 50px;
+  height: 50px;
+  box-shadow: inset 0 0 0 5px color-mix(in srgb, var(--tone-bg) 50%, #fff);
+}
+.kpi2__n {
+  font-size: 1.8rem;
+}
+.kpi2__l {
+  font-size: 0.88rem;
+}
+.kpi2__trend {
+  top: 14px;
+  right: 14px;
+}
+.kpi2__spark {
+  left: 16px;
+  right: 16px;
+  width: calc(100% - 32px);
+  bottom: 8px;
+  height: 24px;
+}
+
+/* Analytics row */
+.dash__grid {
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.dcard {
+  padding: 16px 18px;
+  border-radius: 16px;
+}
+.dcard__head {
+  margin-bottom: 10px;
+}
+.dcard__head h2 {
+  font-size: 1.02rem;
+}
+.dcard__sub {
+  margin: -6px 0 10px;
+}
+.dcard__head .dash-period {
+  padding: 0 2px 0 8px;
+  border-radius: 9px;
+}
+.dcard__head .dash-period select {
+  padding: 6px 4px;
+  font-size: 0.82rem;
+}
+.donutwrap {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex: 1;
+}
+.donut {
+  flex: none;
+  width: 138px;
+  height: 138px;
+  margin: 0;
+}
+.donut__center strong {
+  font-size: 1.7rem;
+}
+.donutwrap .legend {
+  flex: 1;
+  min-width: 0;
+  gap: 12px;
+}
+.stagebars {
+  gap: 9px;
+}
+.stagebars li {
+  grid-template-columns: 7em 1fr 2.6em;
+  font-size: 0.88rem;
+}
+.stagebars__track {
+  height: 9px;
+}
+.activity__row {
+  padding: 7px 6px;
+  font-size: 0.86rem;
+}
+
+/* Vendor requests */
+.vreq {
+  border-radius: 16px;
+}
+.vreq__head {
+  padding: 12px 18px;
+}
+.vreq__search,
+.vreq__filter {
+  height: 36px;
+}
+.vreq__tbl td,
+.vreq__tbl th {
+  padding: 10px 14px;
+  font-size: 0.86rem;
+}
+.vreq__foot {
+  padding: 10px 18px;
+}
+
+/* Branding admin: four image boxes */
+.brd__assets {
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+}
+
+@media (max-width: 1279px) {
+  .dhero {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+}
+@media (max-width: 1023px) {
+  .sidebar {
+    width: min(290px, 86vw);
+  }
+  .wrap {
+    padding: 14px 14px 36px;
+  }
+}
+@media (max-width: 760px) {
+  .dhero__photo {
+    display: none;
+  }
+  .donutwrap {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .donut {
+    margin: 0 auto;
+  }
+}
+
+/* Vendor names use the room the table has (no wrapping on wide screens). */
+.vreq__name {
+  min-width: 260px;
+  max-width: none;
+}
+.vreq__tbl td {
+  vertical-align: middle;
+}
+.dhero {
+  min-height: 146px;
+}
+.iconbtn.iconbtn--sm {
+  width: 30px;
+  height: 30px;
+}
+.vreq__tbl td,
+.vreq__tbl th {
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+.dhero__text {
+  padding: 16px 0;
+}
+.dhero__art {
+  max-height: 146px;
+}
+
+/* Banner illustration: about 40% of the banner's width; its 1040x240 shape then fills the
+   banner's height (public/assets/hero-fincorp-building.svg). */
+.dhero {
+  grid-template-columns: minmax(0, 1fr) 40% auto;
+}
+.dhero__art {
+  align-self: end;
+  justify-self: end;
+  width: 100%;
+  height: auto;
+  max-width: none;
+  max-height: 190px;
+}
+@media (max-width: 1279px) {
+  .dhero {
+    grid-template-columns: minmax(0, 1fr) 46%;
+  }
+}
+
+/* A logo image on a light background (e.g. the phone header) sits on a brand-coloured badge, so a
+   white logo stays visible. */
+.brandlogo--light .brandlogo__img {
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--brand-sidebar);
+}
+/* The sidebar logo image: a little larger, like the reference. */
+.sidebar__brand .brandlogo__img {
+  max-height: 48px;
+  max-width: 190px;
+}
+
+/* The banner photo fills the banner's height instead of setting it (the text sets it). */
+.dhero__photo {
+  height: 0;
+  min-height: 100%;
+  max-height: none;
+  object-fit: cover;
+  object-position: center 35%;
+  border-radius: 0 18px 18px 0;
+}
+
+/* The sidebar swoosh sits in the flow, full width, directly above the user card (like the
+   reference), instead of floating behind the menu. It steps aside on short screens. */
+.sidebar__wave {
+  position: relative;
+  bottom: auto;
+  left: auto;
+  right: auto;
+  flex: none;
+  display: block;
+  width: calc(100% + 24px);
+  height: 150px;
+  margin: 4px -12px 0;
+}
+.sidebar__foot {
+  margin-top: 0;
+}
+@media (max-height: 760px) {
+  .sidebar__wave {
+    height: 90px;
+  }
+}
+@media (max-height: 620px) {
+  .sidebar__wave {
+    display: none;
+  }
+}

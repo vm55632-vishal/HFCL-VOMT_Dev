@@ -23,7 +23,7 @@ export class SmtpEmailProvider implements EmailProvider {
 
   async send(message: EmailMessage): Promise<void> {
     await this.transport.sendMail({
-      from: this.from,
+      from: message.from ?? this.from,
       to: message.to,
       subject: message.subject,
       html: message.html,

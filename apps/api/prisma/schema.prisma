@@ -7,7 +7,9 @@
 generator client {
   provider        = "prisma-client-js"
   // native = local dev; debian target = the distroless runtime image.
-  binaryTargets   = ["native", "debian-openssl-3.0.x"]
+  // native = this machine; the rest cover the Linux servers it is deployed to (Docker/Debian,
+  // Hostinger and other RHEL/CloudLinux hosts, older OpenSSL).
+  binaryTargets   = ["native", "debian-openssl-3.0.x", "debian-openssl-1.1.x", "rhel-openssl-3.0.x", "rhel-openssl-1.0.x"]
   // Lets a query load relations with SQL joins (relationLoadStrategy: 'join') in ONE round trip
   // instead of one query per relation — significant against a remote database.
   previewFeatures = ["relationJoins"]
@@ -634,6 +636,10 @@ model CaseGeneral {
   kycMode         String? @map("kyc_mode")
   /// Vendor agreement: "digital" (signed digitally) or "manual" (signed copy uploaded)
   agreementMode   String? @map("agreement_mode")
+  /// Registered address: owned / leased / rented (sql/0016).
+  addressOwnership String? @map("address_ownership")
+  /// Date of incorporation / commencement of business (sql/0017).
+  incorporationDate DateTime? @map("incorporation_date") @db.Date
   bankName        String? @map("bank_name")
   branch          String? @map("branch")
   bankAccountEnc  String? @map("bank_account_enc")
@@ -1145,4 +1151,24 @@ model UserEntityRole {
   @@unique([userId, entityId, roleKey])
   @@index([entityId])
   @@map("user_entity_role")
+}
+
+/// White-label branding: one row per installation (id "default"), see sql/0018 and
+/// packages/shared/src/branding.ts. Managed by the product admin (branding:manage).
+model PlatformBranding {
+  id             String   @id
+  settings       Json     @default("{}")
+  logo           Bytes?
+  logoType       String?  @map("logo_type")
+  favicon        Bytes?
+  faviconType    String?  @map("favicon_type")
+  loginImage     Bytes?   @map("login_image")
+  loginImageType String?  @map("login_image_type")
+  bannerImage     Bytes?  @map("banner_image")
+  bannerImageType String? @map("banner_image_type")
+  updatedById    String?  @map("updated_by_id") @db.Char(26)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("platform_branding")
 }

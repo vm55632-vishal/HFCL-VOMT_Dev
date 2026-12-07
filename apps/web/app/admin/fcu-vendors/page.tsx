@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { INDIAN_STATES } from '@vop/shared';
 import { apiFetch, ApiError } from '../../../lib/api';
+import { markQuestion, revealInvalid } from '../../../lib/validation';
 import { Icon } from '../../../components/icons';
 import { useModalBehavior } from '../../../components/useModalBehavior';
 
@@ -97,8 +98,10 @@ export default function FcuVendors() {
   }
 
   async function save() {
-    if (!draft.name.trim() || !draft.state) {
-      setMsg({ ok: false, text: 'Name and state are required.' });
+    // Name and state are required: each one missing is outlined in red (lib/validation.ts).
+    if (!revealInvalid(document.querySelector('.fvt-edit'))) return;
+    if (!draft.name.trim()) {
+      markQuestion(document.querySelector('.fvt-edit td'), 'This field is required.');
       return;
     }
     const body = JSON.stringify({
@@ -126,6 +129,7 @@ export default function FcuVendors() {
       <td>
         <input
           aria-label="FCU vendor name"
+          required
           value={draft.name}
           maxLength={200}
           placeholder="FCU vendor name"
@@ -137,6 +141,7 @@ export default function FcuVendors() {
       <td>
         <select
           aria-label="State"
+          required
           value={draft.state}
           onChange={(e) => setDraft((d) => ({ ...d, state: e.target.value }))}
         >

@@ -17,6 +17,10 @@ export interface VendorDetailsData {
   tradeName?: string | null;
   businessAddress?: string | null;
   addressCountry?: string | null;
+  /** Registered address: owned / leased / rented. */
+  addressOwnership?: string | null;
+  /** Date of incorporation / commencement of business (YYYY-MM-DD). */
+  incorporationDate?: string | null;
   addressState?: string | null;
   addressCity?: string | null;
   addressPostalCode?: string | null;

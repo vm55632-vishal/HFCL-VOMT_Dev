@@ -8,10 +8,12 @@ import { useModalBehavior } from './useModalBehavior';
 import { Card, Field, Group, titleCase, toneOf, type VendorDetailsData } from './DetailParts';
 import { TEAM_GROUPS } from '../lib/team-structure';
 import {
+  ADDRESS_OWNERSHIP_LABELS,
   CONSTITUTION_LABELS,
   MANAGEMENT,
   PERSON_FIELD_LABELS,
   isConstitution,
+  type AddressOwnership,
   type ManagementRole,
 } from '@vop/shared';
 
@@ -255,6 +257,27 @@ export default function VendorDetailsModal({
                 value={data.addressPostalCode}
               />
               <Field label="Country" value={data.addressCountry} />
+              <Field
+                label="Date of incorporation / commencement of business"
+                value={
+                  data.incorporationDate
+                    ? new Date(`${data.incorporationDate}T00:00:00`).toLocaleDateString('en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      })
+                    : null
+                }
+              />
+              <Field
+                label="Ownership status of the registered address"
+                value={
+                  data.addressOwnership
+                    ? (ADDRESS_OWNERSHIP_LABELS[data.addressOwnership as AddressOwnership] ??
+                      data.addressOwnership)
+                    : null
+                }
+              />
               {data.natureOfService && (
                 <Field label="Type of services" value={data.natureOfService} wide />
               )}

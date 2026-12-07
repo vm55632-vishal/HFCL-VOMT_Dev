@@ -42,6 +42,11 @@ export const envSchema = z
 
     // runtime
     VOP_API_PORT: numish(3000),
+    // Hosts like Hostinger/Render assign the port through PORT; it wins over VOP_API_PORT when set.
+    PORT: z.coerce.number().int().positive().optional(),
+    // Behind a reverse proxy (or the web app's /api/v1 pass-through), how many proxy hops to trust
+    // for the client address (X-Forwarded-For). 0 = trust none (default; the API faces clients).
+    VOP_TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
     VOP_WEB_PORT: numish(3001),
     VOP_PUBLIC_URL: z.string().url().default('http://localhost:3001'),
     VOP_API_URL: z.string().url().default('http://localhost:3000'),
@@ -62,6 +67,9 @@ export const envSchema = z
 
     // provider selection
     VOP_STORAGE_DRIVER: StorageDriver,
+    // local driver only: where files are kept (default ./.storage under the working directory).
+    // Point it outside the app folder on hosts that replace the folder on every deploy.
+    VOP_LOCAL_STORAGE_DIR: z.string().optional(),
     VOP_SECRETS_DRIVER: SecretsDriver,
     VOP_EMAIL_DRIVER: EmailDriver,
     VOP_SMS_DRIVER: SmsDriver,
@@ -103,6 +111,10 @@ export const envSchema = z
     VOP_SESSION_IDLE_MINUTES: numish(15),
     VOP_SESSION_ABSOLUTE_HOURS: numish(8),
     VOP_COOKIE_SECURE: boolish(false),
+    // DEMO HOSTING ONLY (e.g. Hostinger shared plans, which have no key vault): lets a production
+    // build keep its secrets and encryption keys in environment variables (`env` / `local` drivers).
+    // Never set it where real data is held; HFCL production uses Vault/KMS. Logged loudly at start.
+    VOP_DEMO_MODE: boolish(false),
     // Cookie SameSite. Use `none` when the web app is on a different site than the API
     // (e.g. a Vercel domain calling the API host); `none` requires VOP_COOKIE_SECURE=true.
     VOP_COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
@@ -153,18 +165,20 @@ export const envSchema = z
     const prod = env.NODE_ENV === 'production';
 
     // In production, dev-only shortcuts are forbidden.
-    if (prod && env.VOP_SECRETS_DRIVER === 'env') {
+    if (prod && !env.VOP_DEMO_MODE && env.VOP_SECRETS_DRIVER === 'env') {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['VOP_SECRETS_DRIVER'],
-        message: 'The `env` secrets driver is dev-only; use vault/kms in production.',
+        message:
+          'The `env` secrets driver is dev-only; use vault/kms in production (or VOP_DEMO_MODE=true for a demo).',
       });
     }
-    if (prod && env.VOP_KEY_DRIVER === 'local') {
+    if (prod && !env.VOP_DEMO_MODE && env.VOP_KEY_DRIVER === 'local') {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['VOP_KEY_DRIVER'],
-        message: 'The `local` key driver is dev-only; use vault-transit/kms in production.',
+        message:
+          'The `local` key driver is dev-only; use vault-transit/kms in production (or VOP_DEMO_MODE=true for a demo).',
       });
     }
     if (prod && !env.VOP_COOKIE_SECURE) {

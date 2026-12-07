@@ -9,9 +9,13 @@ export type { Env } from './schema';
 export interface AppConfig {
   env: Env['NODE_ENV'];
   isProduction: boolean;
+  /** Demo hosting: production build with keys in environment variables (VOP_DEMO_MODE). */
+  demoMode: boolean;
   isTest: boolean;
   api: {
     port: number;
+    /** Proxy hops trusted for the client address (0 = none). */
+    trustProxyHops: number;
     url: string;
     publicUrl: string;
     corsOrigins: string[];
@@ -32,6 +36,8 @@ export interface AppConfig {
     verification: Env['VOP_VERIFICATION_DRIVER'];
   };
   storage: {
+    /** local driver: the folder files are kept in. */
+    localDir?: string;
     endpoint: string;
     bucket: string;
     accessKey?: string;
@@ -85,9 +91,11 @@ function shape(env: Env): AppConfig {
   return {
     env: env.NODE_ENV,
     isProduction: env.NODE_ENV === 'production',
+    demoMode: env.VOP_DEMO_MODE,
     isTest: env.NODE_ENV === 'test',
     api: {
-      port: env.VOP_API_PORT,
+      port: env.PORT ?? env.VOP_API_PORT,
+      trustProxyHops: env.VOP_TRUST_PROXY_HOPS,
       url: env.VOP_API_URL,
       publicUrl: env.VOP_PUBLIC_URL,
       corsOrigins: env.VOP_CORS_ORIGINS.split(',')
@@ -110,6 +118,7 @@ function shape(env: Env): AppConfig {
       verification: env.VOP_VERIFICATION_DRIVER,
     },
     storage: {
+      localDir: env.VOP_LOCAL_STORAGE_DIR,
       endpoint: env.VOP_STORAGE_ENDPOINT,
       bucket: env.VOP_STORAGE_BUCKET,
       accessKey: env.VOP_STORAGE_ACCESS_KEY,
