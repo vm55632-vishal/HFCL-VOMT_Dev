@@ -149,13 +149,17 @@ export const envSchema = z
     // generated per deploy). Keep off in production unless you intend to accept all previews.
     VOP_CORS_ALLOW_VERCEL_PREVIEWS: boolish(false),
 
-    // PAN verification via EY Nexus CVR-API (real adapter). Credentials are secrets.
+    // PAN verification via IDfy (asynchronous). Credentials are secrets.
+    VOP_IDFY_BASE_URL: z.string().url().default('https://eve.idfy.com'),
+    VOP_IDFY_ACCOUNT_ID: z.string().optional(),
+    VOP_IDFY_API_KEY: z.string().optional(),
+
+    // GST, bank and MSME verification via EY Nexus CVR-API (real adapter). Credentials are secrets.
     VOP_PAN_VERIFY_ENABLED: boolish(false),
     VOP_EY_NEXUS_BASE_URL: z.string().url().default('https://nexus-in.ey.com'),
     VOP_EY_NEXUS_USERNAME: z.string().optional(),
     VOP_EY_NEXUS_PASSWORD: z.string().optional(),
     VOP_EY_NEXUS_TOKEN: z.string().optional(),
-    VOP_EY_PAN_SERVICE_TYPE_ID: z.string().default('66'),
     VOP_EY_GST_BY_PAN_SERVICE_TYPE_ID: z.string().default('12'),
     VOP_EY_GST_VERIFY_SERVICE_TYPE_ID: z.string().default('30'),
     VOP_EY_BANK_VERIFY_SERVICE_TYPE_ID: z.string().default('27'),

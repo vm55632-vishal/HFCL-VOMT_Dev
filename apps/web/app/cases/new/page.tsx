@@ -1,7 +1,7 @@
 'use client';
-import Link from 'next/link';
 
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCountries } from '../../../lib/countries';
 import { apiFetch, apiUpload, ApiError } from '../../../lib/api';
@@ -13,7 +13,36 @@ import {
   validateContactNumber,
   rcLimitsFromVehicles,
   categoryHasRcLimits,
+  categoryHasAgencyDetails,
+  categoryHasEvaluation,
+  isGateStage,
+  STAGE_LABELS,
+  type GateStage,
+  referencesTitle,
+  AGENCY_REFERENCE_FIELDS,
+  AGENCY_REFERENCE_LABELS,
+  AGENCY_REFERENCE_MAX,
+  AGENCY_REFERENCES_MAX,
+  AGENCY_REFERENCES_MIN,
+  AGENCY_REFERENCES_TITLE,
+  type AgencyReference,
+  AGENCY_INFRA_COUNTS,
+  AGENCY_NUMBER_FIELDS,
+  AGENCY_PERF_BUCKETS,
+  AGENCY_PERF_FIELDS,
+  AGENCY_PERF_ROWS,
+  AGENCY_PERF_TITLE,
+  agencyPerfField,
+  type AgencyPerfField,
+  AGENCY_INFRA_GROUPS,
+  AGENCY_INFRA_LABELS,
+  AGENCY_INVEST_LABEL,
+  AGENCY_DCA_FIELDS,
+  AGENCY_DCA_LABELS,
   categoryIsForeign,
+  PAN_CHECK_STATUS_LABELS,
+  panDateLabel,
+  type PanCheckStatus,
   MANUAL_KYC_DOC_TYPE,
   ADDRESS_OWNERSHIPS,
   ADDRESS_OWNERSHIP_LABELS,
@@ -35,7 +64,6 @@ import ManagementPeople, {
   type PersonRow,
 } from '../../../components/ManagementPeople';
 import { lookupIfsc } from '../../../lib/ifsc';
-import { LookupProgress } from '../../../components/LookupProgress';
 import {
   TeamStructureEditor,
   type ProposerOption,
@@ -44,6 +72,7 @@ import {
 import { explainValidation } from '../../../lib/validation-errors';
 import { revealInvalid } from '../../../lib/validation';
 import { Icon } from '../../../components/icons';
+import MultiSelect from '../../../components/MultiSelect';
 import { initials } from '../../../components/DetailParts';
 import { GridToolbar, PickAllCell, PickCell, useRowPick } from '../../../components/GridSelect';
 import { useModalBehavior } from '../../../components/useModalBehavior';
@@ -72,27 +101,29 @@ interface CreateResult {
 }
 interface PanFields {
   name?: string;
-  fatherName?: string;
-  category?: string;
   panStatus?: string;
-  aadhaarLinked?: boolean;
   aadhaarStatus?: string;
-  maskedAadhaar?: string;
   dob?: string;
-  gender?: string;
 }
 interface GstinEntry {
   gstin: string;
   authStatus?: string;
 }
 interface PanResult {
+  /** The check's id; absent on a result restored from a saved draft. */
+  id?: string;
   verified: boolean;
   name?: string;
   status?: string;
   message?: string;
+  nameMatch?: boolean;
+  dobMatch?: boolean;
+  panValid?: boolean;
   fields?: PanFields;
   gstins?: GstinEntry[];
 }
+/** How often the form asks for the result of a running PAN check. */
+const PAN_POLL_MS = 2000;
 interface GstFiling {
   filingYear?: string;
   monthOfFiling?: string;
@@ -169,6 +200,14 @@ interface RefRow {
   contactNumber: string;
   email: string;
 }
+const EMPTY_AGENCY_REF: AgencyReference = {
+  name: '',
+  occupation: '',
+  company: '',
+  phone: '',
+  feedback: '',
+};
+
 const EMPTY_REF: RefRow = {
   contactName: '',
   businessName: '',
@@ -191,22 +230,7 @@ const padRefs = (rows: RefRow[]): RefRow[] =>
     ? rows
     : [...rows, ...Array.from({ length: MIN_REFERENCES - rows.length }, () => ({ ...EMPTY_REF }))];
 
-/** The registry's gender ("M", "male", "F"…) as a form option, or '' when unknown. */
-function panGender(g?: string): string {
-  const v = (g ?? '').trim().toLowerCase();
-  if (v === 'm' || v === 'male') return 'Male';
-  if (v === 'f' || v === 'female') return 'Female';
-  if (v === 't' || v === 'o' || v === 'other' || v === 'transgender') return 'Other';
-  return '';
-}
-/** The registry's date of birth (YYYY-MM-DD, DD/MM/YYYY or DD-MM-YYYY) as YYYY-MM-DD, or ''. */
-function panDob(d?: string): string {
-  const v = (d ?? '').trim();
-  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
-  const dmy = /^(\d{2})[/-](\d{2})[/-](\d{4})$/.exec(v);
-  const out = iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : dmy ? `${dmy[3]}-${dmy[2]}-${dmy[1]}` : '';
-  return out && !Number.isNaN(Date.parse(out)) && new Date(out) < new Date() ? out : '';
-}
+const today = () => new Date().toISOString().slice(0, 10);
 const isIndia = (country: string) => !country.trim() || /^india$/i.test(country.trim());
 
 const initial = {
@@ -245,6 +269,42 @@ const initial = {
   addressOwnership: '',
   // Date of incorporation / commencement of business (YYYY-MM-DD).
   incorporationDate: '',
+  panHolderName: '',
+  panDob: '',
+  // Agency details (Vendor Collection only). Dropdown options come from the dropdown master.
+  agencyLoanProducts: [] as string[],
+  agencyBuckets: [] as string[],
+  agencyProducts: [] as string[],
+  agencyRelatedParty: '',
+  agencyAppointedFor: '',
+  agencyAdditional: '',
+  agencyOtherBusiness: '',
+  agencyReason: '',
+  agencyTargets: '',
+  agencyLocations: '',
+  // References given by the agency (at least one row is shown).
+  agencyReferences: [{ ...EMPTY_AGENCY_REF }] as AgencyReference[],
+  // Infrastructure of the agency: whole-number counts kept as text while typing.
+  agencyManagers: '',
+  agencyTelecallers: '',
+  agencyCollectors: '',
+  agencyBackOffice: '',
+  agencyComputers: '',
+  agencyPhoneLines: '',
+  agencyFax: '',
+  agencyVehicles: '',
+  agencyCanInvest: '',
+  // DCA performance per bucket: whole-number percentages kept as text while typing.
+  ...(Object.fromEntries(AGENCY_PERF_FIELDS.map((k) => [k, ''])) as Record<
+    AgencyPerfField,
+    string
+  >),
+  // DCA analysis (free text).
+  agencyDcaPersonMet: '',
+  agencyDcaStayingSince: '',
+  agencyDcaOwnership: '',
+  agencyDcaPermanentAddress: '',
+  agencyDcaOrgProcess: '',
   bankAccount: '',
   bankName: '',
   branch: '',
@@ -311,8 +371,20 @@ export default function NewCase() {
 }
 
 function NewCaseInner() {
-  const editId = useSearchParams()?.get('id') ?? '';
+  const params = useSearchParams();
+  const editId = params?.get('id') ?? '';
+  // Evaluation Card and SCM: the approver sees the submitted request read-only, as on
+  // "Review & submit", and gives their decision under it.
+  const viewParam = params?.get('view');
+  const gate: GateStage = isGateStage(viewParam) ? viewParam : 'evaluation';
+  const viewMode = !!editId && isGateStage(viewParam);
+  const [viewCase, setViewCase] = useState<{ ref: string; awaiting: boolean } | null>(null);
+  const [evalBusy, setEvalBusy] = useState(false);
+  const [sendBackOpen, setSendBackOpen] = useState(false);
+  const [evalRemark, setEvalRemark] = useState('');
   const [cats, setCats] = useState<Category[]>([]);
+  // Dropdown master lists (agency details), by list key.
+  const [lists, setLists] = useState<Record<string, string[]>>({});
   const [f, setF] = useState({ ...initial });
   const [result, setResult] = useState<CreateResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -353,8 +425,13 @@ function NewCaseInner() {
 
   const load = useCallback(async () => {
     try {
-      const c = await apiFetch<Category[]>('/categories');
+      const [c, lists] = await Promise.all([
+        apiFetch<Category[]>('/categories'),
+        // The dropdown master (agency details); the form still works without it.
+        apiFetch<Record<string, string[]>>('/dropdowns').catch(() => ({})),
+      ]);
       setCats(c);
+      setLists(lists);
       setF((prev) => ({ ...prev, categoryKey: prev.categoryKey || (c[0]?.key ?? '') }));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to load categories.');
@@ -371,6 +448,7 @@ function NewCaseInner() {
     void apiFetch<Record<string, unknown>>(`/cases/${editId}`)
       .then((c) => {
         const str = (v: unknown) => (v == null ? '' : String(v));
+        const strs = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
         const isDraft = c.stage === 'draft';
         // The InfoSec answers default to No, so a stored false is a No (drafts included).
         const bs = (b: boolean) => (b ? 'yes' : 'no');
@@ -446,6 +524,30 @@ function NewCaseInner() {
           agreementMode: str(c.agreementMode),
           addressOwnership: str(c.addressOwnership),
           incorporationDate: str(c.incorporationDate).slice(0, 10),
+          panHolderName: str(c.panHolderName),
+          panDob: str(c.panDob),
+          agencyLoanProducts: strs(c.agencyLoanProducts),
+          agencyBuckets: strs(c.agencyBuckets),
+          agencyProducts: strs(c.agencyProducts),
+          agencyRelatedParty: str(c.agencyRelatedParty),
+          agencyAppointedFor: str(c.agencyAppointedFor),
+          agencyAdditional: str(c.agencyAdditional),
+          agencyOtherBusiness: str(c.agencyOtherBusiness),
+          agencyReason: str(c.agencyReason),
+          agencyTargets: str(c.agencyTargets),
+          agencyLocations: str(c.agencyLocations),
+          agencyReferences: (Array.isArray(c.agencyReferences) && c.agencyReferences.length
+            ? (c.agencyReferences as Record<string, unknown>[])
+            : [{}]
+          ).map(
+            (r) =>
+              Object.fromEntries(
+                AGENCY_REFERENCE_FIELDS.map((k) => [k, str(r[k])]),
+              ) as AgencyReference,
+          ),
+          ...Object.fromEntries(AGENCY_NUMBER_FIELDS.map((k) => [k, str(c[k])])),
+          agencyCanInvest: str(c.agencyCanInvest),
+          ...Object.fromEntries(AGENCY_DCA_FIELDS.map((k) => [k, str(c[k])])),
           bankAccount: str(c.bankAccount),
           bankName: str(c.bankName),
           branch: str(c.branch),
@@ -464,6 +566,25 @@ function NewCaseInner() {
           isecAccessApps: bs(Boolean(c.isecAccessApps)),
           isecAccessPii: bs(Boolean(c.isecAccessPii)),
         }));
+        if (viewMode) {
+          setKind('resubmit');
+          setPanLocked(true);
+          // The team saved on the case (reviewers cannot load a proposer's team master).
+          setTeamOv({});
+          setTeamInfo({
+            configured: true,
+            recorded: true,
+            team: (c.teamStructure ?? {}) as Record<string, string | null>,
+            directory: {},
+          });
+          const row = (c.stages as Record<string, { status?: string } | null> | undefined)?.[gate];
+          setViewCase({
+            ref: str(c.ref),
+            awaiting: c.stage === gate && row?.status === 'pending',
+          });
+          setStep(REVIEW_STEP);
+          return;
+        }
         if (isDraft) {
           setKind('draft');
           draftIdRef.current = editId;
@@ -479,7 +600,7 @@ function NewCaseInner() {
           let restoredPan = false;
           if (savedPan && validatePan(panNow).valid) {
             restoredPan = true;
-            restoredRef.current.pan = panNow;
+            restoredRef.current.pan = [panNow, str(c.panHolderName), str(c.panDob)].join('|');
             panResultFor.current = panNow;
             pendingGstinRef.current = null; // the GSTIN on the draft stays selected
             setPanChk({ loading: false, result: savedPan as unknown as PanResult });
@@ -524,13 +645,11 @@ function NewCaseInner() {
         setPanLocked(true);
         // Each team that sent the case back leaves its remark on its own stage record.
         const TEAMS: [string, string][] = [
+          ['evaluation', 'Evaluation Card'],
           ['infosec', 'InfoSec'],
           ['fcu', 'FCU'],
           ['operation', 'Operation'],
           ['legal', 'Legal'],
-          ['l1', 'L1 approver'],
-          ['l2', 'L2 approver'],
-          ['l3', 'L3 approver'],
         ];
         const stages = (c.stages ?? {}) as Record<
           string,
@@ -555,6 +674,7 @@ function NewCaseInner() {
         setKind('new');
         setError(err instanceof ApiError ? err.message : 'Failed to load the case.');
       });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editId]);
 
   const set = (k: keyof typeof initial, v: string | boolean) =>
@@ -567,6 +687,8 @@ function NewCaseInner() {
       const next = { ...prev, categoryKey: key, subCategoryKey: '' };
       if (categoryIsForeign(key)) {
         next.pan = '';
+        next.panHolderName = '';
+        next.panDob = '';
         next.gstin = '';
         next.ifsc = '';
         next.signatoryPan = '';
@@ -647,6 +769,8 @@ function NewCaseInner() {
   const [ifscBusy, setIfscBusy] = useState(false);
   const [ifscNote, setIfscNote] = useState<string | null>(null);
   useEffect(() => {
+    // Approver's view: show what was submitted; no registry lookups.
+    if (viewMode) return;
     const code = f.ifsc.trim().toUpperCase();
     if (!validateIfsc(code).valid) {
       setIfscNote(null);
@@ -670,7 +794,7 @@ function NewCaseInner() {
     };
   }, [f.ifsc]);
 
-  // --- PAN -> registry verification (EY Nexus), auto when the PAN format is correct ---
+  // --- PAN + holder name + date -> IDfy, only on the Verify PAN button ---
   const [panChk, setPanChk] = useState<{ loading: boolean; result: PanResult | null }>({
     loading: false,
     result: null,
@@ -680,6 +804,17 @@ function NewCaseInner() {
   // The PAN gates the rest of the form: nothing below it shows until the PAN is verified. In edit
   // mode the PAN was already verified when the case was raised, so the form is unlocked.
   const panVerified = panChk.result?.verified === true || panLocked;
+  const panStatus: PanCheckStatus = panLocked
+    ? 'verified'
+    : panChk.loading
+      ? 'in_progress'
+      : !panChk.result
+        ? 'not_initiated'
+        : panChk.result.verified
+          ? 'verified'
+          : panChk.result.status === 'partially_matched'
+            ? 'partially_matched'
+            : 'failed';
   // A foreign vendor has no PAN or GST: the form is not gated on a PAN, and the legal name and
   // address are entered directly.
   const isForeign = categoryIsForeign(f.categoryKey);
@@ -706,6 +841,8 @@ function NewCaseInner() {
   });
   // Drop any fetched profile when the selected GSTIN changes.
   useEffect(() => {
+    // Approver's view: show what was submitted; no registry lookups.
+    if (viewMode) return;
     if (restoredRef.current.gstin !== undefined) {
       if (restoredRef.current.gstin === f.gstin) return; // restored result, still current
       restoredRef.current.gstin = undefined;
@@ -778,7 +915,7 @@ function NewCaseInner() {
   useEffect(() => {
     if (
       restoredRef.current.pan !== undefined &&
-      restoredRef.current.pan === f.pan.trim().toUpperCase()
+      restoredRef.current.pan.split('|')[0] === f.pan.trim().toUpperCase()
     ) {
       return; // restored result, still current
     }
@@ -832,6 +969,8 @@ function NewCaseInner() {
   });
   // Drop any fetched profile when the account or IFSC changes.
   useEffect(() => {
+    // Approver's view: show what was submitted; no registry lookups.
+    if (viewMode) return;
     const key = `${f.bankAccount.replace(/\s+/g, '')}|${f.ifsc.trim().toUpperCase()}`;
     if (restoredRef.current.bank !== undefined) {
       if (restoredRef.current.bank === key) return; // restored result, still current
@@ -878,47 +1017,87 @@ function NewCaseInner() {
     gstChk.result?.details?.legalName,
     gstChk.result?.details?.tradeName,
   ]);
+  // A result stands only for the exact PAN, name and date it was given for: changing any of them
+  // returns the check to "Not Initiated". Nothing is sent to IDfy from here.
+  const panRunRef = useRef(0);
+  const panBusyRef = useRef(false);
+  const panKey = [f.pan.trim().toUpperCase(), f.panHolderName, f.panDob].join('|');
   useEffect(() => {
-    const p = f.pan.trim().toUpperCase();
-    if (!validatePan(p).valid) {
-      setPanChk({ loading: false, result: null });
-      return;
-    }
+    if (viewMode) return;
     if (restoredRef.current.pan !== undefined) {
-      if (restoredRef.current.pan === p) return; // restored from the draft: no new lookup
+      if (restoredRef.current.pan === panKey) return; // restored from the draft, still current
       restoredRef.current.pan = undefined;
     }
-    let cancelled = false;
-    setPanChk({ loading: true, result: null });
-    // New PAN -> reset any previous GST selection; the list is re-fetched for this PAN.
+    panRunRef.current += 1;
+    panBusyRef.current = false;
+    setPanChk({ loading: false, result: null });
+  }, [panKey, viewMode]);
+  // A different PAN has different GSTINs, so the earlier choice no longer applies.
+  const gstPanRef = useRef<string | null>(null);
+  useEffect(() => {
+    const p = f.pan.trim().toUpperCase();
+    if (viewMode || p.includes('•')) return;
+    const before = gstPanRef.current;
+    gstPanRef.current = p;
+    if (before === null || before === p) return;
+    if (pendingGstinRef.current !== null) {
+      pendingGstinRef.current = null; // the draft has just loaded: keep its GSTIN
+      return;
+    }
+    if (restoredRef.current.pan !== undefined) return;
     setGstOther(false);
-    setF((prev) => ({ ...prev, gstin: pendingGstinRef.current ?? '' }));
-    pendingGstinRef.current = null;
-    const timer = setTimeout(() => {
-      void apiFetch<PanResult>('/verification/pan', {
+    setF((prev) => (prev.gstin ? { ...prev, gstin: '' } : prev));
+  }, [f.pan, viewMode]);
+  // Leaving the page stops asking for the result; the check itself goes on at the server.
+  useEffect(
+    () => () => {
+      panRunRef.current += 1;
+    },
+    [],
+  );
+
+  const panReady =
+    validatePan(f.pan).valid && !!f.panHolderName.trim() && !!f.panDob && f.panDob <= today();
+  const verifyPan = useCallback(async () => {
+    // The ref stops a second click before the disabled button is drawn; the server refuses
+    // duplicates as well.
+    if (panBusyRef.current) return;
+    panBusyRef.current = true;
+    const run = ++panRunRef.current;
+    const current = () => panRunRef.current === run;
+    const p = f.pan.trim().toUpperCase();
+    setPanChk({ loading: true, result: null });
+    try {
+      let r = await apiFetch<PanResult>('/verification/pan', {
         method: 'POST',
-        body: JSON.stringify({ pan: p }),
-      })
-        .then((r) => {
-          if (cancelled) return;
-          panResultFor.current = p;
-          setPanChk({ loading: false, result: r });
-          // Pre-fill legal name from the registry when the proposer hasn't typed one.
-          if (r.name) setF((prev) => (prev.legalName ? prev : { ...prev, legalName: r.name! }));
-        })
-        .catch((e) => {
-          if (!cancelled)
-            setPanChk({
-              loading: false,
-              result: { verified: false, message: e instanceof Error ? e.message : 'Failed.' },
-            });
-        });
-    }, 500);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [f.pan]);
+        body: JSON.stringify({ pan: p, name: f.panHolderName.trim(), dob: f.panDob }),
+      });
+      while (r.status === 'in_progress') {
+        await new Promise((done) => setTimeout(done, PAN_POLL_MS));
+        if (!current()) return;
+        r = await apiFetch<PanResult>(`/verification/pan/${r.id}`);
+      }
+      if (!current()) return;
+      if (r.verified) {
+        panResultFor.current = p;
+        // The verified holder is the vendor's legal name unless the proposer typed another.
+        const name = r.name ?? f.panHolderName.trim();
+        setF((prev) => (prev.legalName ? prev : { ...prev, legalName: name }));
+      }
+      setPanChk({ loading: false, result: r });
+    } catch (e) {
+      if (!current()) return;
+      setPanChk({
+        loading: false,
+        result: {
+          verified: false,
+          message: e instanceof Error ? e.message : 'PAN verification failed. Try again.',
+        },
+      });
+    } finally {
+      if (current()) panBusyRef.current = false;
+    }
+  }, [f.pan, f.panHolderName, f.panDob]);
 
   // Changes the proposer made to their team structure for this case (field -> value).
   const [teamOv, setTeamOv] = useState<Record<string, string>>({});
@@ -933,6 +1112,7 @@ function NewCaseInner() {
   proposerIdRef.current = proposerId;
   const [proposers, setProposers] = useState<ProposerOption[]>([]);
   useEffect(() => {
+    if (viewMode) return;
     let cancelled = false;
     void apiFetch<ProposerOption[]>('/team-structure/proposers')
       .then((r) => {
@@ -942,8 +1122,9 @@ function NewCaseInner() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [viewMode]);
   useEffect(() => {
+    if (viewMode) return;
     let cancelled = false;
     setTeamInfo(null);
     const q = proposerId ? `?proposerId=${encodeURIComponent(proposerId)}` : '';
@@ -958,7 +1139,7 @@ function NewCaseInner() {
     return () => {
       cancelled = true;
     };
-  }, [proposerId]);
+  }, [proposerId, viewMode]);
 
   const fRef = useRef(f);
   fRef.current = f;
@@ -968,7 +1149,11 @@ function NewCaseInner() {
     const body: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(cur)) {
       if (k === 'partners' || k.startsWith('isec')) continue;
-      if (k === 'spend' || k === 'contractMonths') {
+      if (
+        k === 'spend' ||
+        k === 'contractMonths' ||
+        (AGENCY_NUMBER_FIELDS as string[]).includes(k)
+      ) {
         if (v) body[k] = Number(v);
         continue;
       }
@@ -1048,7 +1233,8 @@ function NewCaseInner() {
     if (!hasContent && !draftIdRef.current) return;
     const t = setTimeout(() => void flushDraft(), 1000);
     return () => clearTimeout(t);
-  }, [kind, f, spocSame, teamOv, proposerId, result, flushDraft]);
+    // A new PAN result is saved with the draft as well.
+  }, [kind, f, panChk.result, spocSame, teamOv, proposerId, result, flushDraft]);
 
   async function discardDraft() {
     const id = draftIdRef.current;
@@ -1107,19 +1293,16 @@ function NewCaseInner() {
       return { ...prev, constitution: value, partners };
     });
   }
-  // A sole proprietor is the PAN holder: fill the proprietor's name, father's name, gender, date of
-  // birth and PAN from the verified PAN. A value the registry doesn't return stays blank, and only
-  // empty fields are filled, so anything the proposer typed or a restored draft holds is kept.
-  const panFields = panChk.result?.verified ? panChk.result.fields : undefined;
-  const panName = panFields?.name ?? panChk.result?.name;
+  // A sole proprietor is the PAN holder: fill the proprietor's name, date of birth and PAN from the
+  // verified PAN. Only empty fields are filled, so anything typed or restored is kept.
+  const panName = panChk.result?.verified ? f.panHolderName.trim() : '';
+  const panDate = panChk.result?.verified ? f.panDob : '';
   useEffect(() => {
     if (mgmtRole !== 'proprietor' || !panChk.result?.verified) return;
     const pan = f.pan.includes('•') ? '' : f.pan.trim().toUpperCase();
     const fromPan: Partial<PartnerRow> = {
-      name: panName ?? '',
-      fatherName: panFields?.fatherName?.trim() ?? '',
-      gender: panGender(panFields?.gender),
-      dob: panDob(panFields?.dob),
+      name: panName,
+      dob: panDate,
       pan,
     };
     setF((prev) => {
@@ -1131,22 +1314,12 @@ function NewCaseInner() {
       if (Object.keys(patch).length === 0) return prev;
       return { ...prev, partners: [{ ...row, ...patch }, ...prev.partners.slice(1)] };
     });
-  }, [
-    mgmtRole,
-    panChk.result,
-    panName,
-    panFields?.fatherName,
-    panFields?.gender,
-    panFields?.dob,
-    f.pan,
-  ]);
+  }, [mgmtRole, panChk.result, panName, panDate, f.pan]);
 
   // For a company, firm, trust or HUF the PAN's date is its date of incorporation / formation, so it
   // fills the date when empty. A proprietor's PAN date is the person's birth date, so it is not used.
   const panIncorporation =
-    !isForeign && f.constitution && f.constitution !== 'sole_proprietorship'
-      ? panDob(panFields?.dob)
-      : '';
+    !isForeign && f.constitution && f.constitution !== 'sole_proprietorship' ? panDate : '';
   useEffect(() => {
     if (!panIncorporation) return;
     setF((prev) =>
@@ -1214,6 +1387,24 @@ function NewCaseInner() {
   }
 
   // --- References (at least two) ---
+  function addAgencyRef() {
+    setF((prev) => ({
+      ...prev,
+      agencyReferences: [...prev.agencyReferences, { ...EMPTY_AGENCY_REF }],
+    }));
+  }
+  function removeAgencyRefs(rows: number[]) {
+    setF((prev) => {
+      const agencyReferences = prev.agencyReferences.filter((_, j) => !rows.includes(j));
+      return agencyReferences.length < AGENCY_REFERENCES_MIN ? prev : { ...prev, agencyReferences };
+    });
+  }
+  function setAgencyRef(i: number, patch: Partial<AgencyReference>) {
+    setF((prev) => ({
+      ...prev,
+      agencyReferences: prev.agencyReferences.map((r, j) => (j === i ? { ...r, ...patch } : r)),
+    }));
+  }
   function addReference() {
     setF((prev) => ({ ...prev, references: [...prev.references, { ...EMPTY_REF }] }));
   }
@@ -1250,6 +1441,10 @@ function NewCaseInner() {
   // foreign vendor; every vendor ends on the read-only review page, which submits the case.
   // The agreement question applies to every vendor, except a foreign one not signing an agreement.
   const agreementAsked = !isForeign || f.signAgreement === 'yes';
+  const agencyAsked = categoryHasAgencyDetails(f.categoryKey);
+  const opts = (list: string) => lists[list] ?? [];
+  const setList = (k: 'agencyLoanProducts' | 'agencyBuckets' | 'agencyProducts', v: string[]) =>
+    setF((prev) => ({ ...prev, [k]: v }));
   const stepOrder = isForeign ? [0, 1, 2, 3, REVIEW_STEP] : [0, 1, 2, 3, DIGI_STEP, REVIEW_STEP];
   const stepPos = Math.max(0, stepOrder.indexOf(step));
   const nextStep = (n: number) => stepOrder[stepOrder.indexOf(n) + 1] ?? n;
@@ -1257,6 +1452,7 @@ function NewCaseInner() {
   // The proposer's acknowledgement on the review page; asked again whenever they come back to it.
   const [ack, setAck] = useState(false);
   const refPick = useRowPick(f.references.length);
+  const agencyRefPick = useRowPick(f.agencyReferences.length);
   const rcPick = useRowPick(f.rcLimits.length);
   // Digi KYC (last step) runs on the saved case: the draft, or the case being amended.
   const kycCaseId = editId || draftId;
@@ -1311,7 +1507,13 @@ function NewCaseInner() {
   // Problems that must be fixed before leaving a step (beyond the browser's own required checks).
   function stepProblem(n: number): string | null {
     if (n === 0) {
-      if (!unlocked) return "Enter and verify the vendor's PAN before continuing.";
+      if (!unlocked) {
+        return panStatus === 'in_progress'
+          ? 'PAN verification is in progress. Wait for the result before continuing.'
+          : panStatus === 'partially_matched'
+            ? 'The PAN is only partially matched. Correct the name or date and verify it again.'
+            : "Verify the vendor's PAN, holder name and date before continuing.";
+      }
       if (panErr || gstErr || ifscErr || swiftErr) {
         return 'Fix the highlighted PAN / GST / IFSC / SWIFT fields before continuing.';
       }
@@ -1329,6 +1531,9 @@ function NewCaseInner() {
           ? 'Fetch the GST details to fill in the type of constitution.'
           : 'Select the type of constitution.';
       }
+      if (sigPanErr || sigMobileErr || sigEmailErr || spocEmailErr || spocPhoneErr) {
+        return 'Fix the highlighted signatory and SPOC fields before continuing.';
+      }
     }
     if (n === DIGI_STEP && !kycDone) {
       return !f.kycMode
@@ -1344,10 +1549,10 @@ function NewCaseInner() {
       if (agreementAsked && !f.agreementMode) {
         return 'Choose how the vendor agreement will be signed.';
       }
-      if (sigPanErr || sigMobileErr || sigEmailErr || spocEmailErr || spocPhoneErr) {
-        return 'Fix the highlighted signatory and SPOC fields before continuing.';
-      }
       if (!isecAnswered) return 'Answer all Information security questions before continuing.';
+      if (agencyAsked && !f.agencyRelatedParty) {
+        return 'Answer whether the agency is related to Hero FinCorp or any Hero group company.';
+      }
     }
     return null;
   }
@@ -1370,6 +1575,35 @@ function NewCaseInner() {
     setError(null);
     setStep(target);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  // Evaluation Card: approve, or send back with a remark. SCM: approve or reject, always with one.
+  async function decideGate(decision: 'approve' | 'sendback' | 'reject') {
+    const note = evalRemark.trim();
+    if (!note && (gate === 'scm' || decision === 'sendback')) {
+      setError(
+        gate === 'scm'
+          ? 'Give a remark before you approve or reject.'
+          : 'Give a remark saying what needs correcting.',
+      );
+      return;
+    }
+    setError(null);
+    setEvalBusy(true);
+    try {
+      await apiFetch(`/cases/${editId}/stage/${gate}/decision`, {
+        method: 'POST',
+        body: JSON.stringify(
+          decision === 'approve' && gate === 'evaluation' ? { decision } : { decision, note },
+        ),
+      });
+      router.push(
+        `/stages/${gate}?done=${encodeURIComponent(viewCase?.ref ?? '')}&decision=${decision}`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The decision could not be saved.');
+      setEvalBusy(false);
+    }
   }
 
   const draftControls = kind !== 'resubmit' && (
@@ -1437,7 +1671,9 @@ function NewCaseInner() {
       return;
     }
     if (f.references.length < MIN_REFERENCES) {
-      setError('Add at least two references before submitting.');
+      setError(
+        `Add at least two ${referencesTitle(f.categoryKey).toLowerCase()} before submitting.`,
+      );
       return;
     }
     if (!f.constitution) {
@@ -1481,6 +1717,7 @@ function NewCaseInner() {
         ...(r.remarks.trim() ? { remarks: r.remarks.trim() } : {}),
       }));
       payload.spend = f.spend ? Number(f.spend) : undefined;
+      for (const k of AGENCY_NUMBER_FIELDS) payload[k] = f[k] === '' ? undefined : Number(f[k]);
       payload.contractMonths = f.contractMonths ? Number(f.contractMonths) : undefined;
       for (const k of [
         'tradeName',
@@ -1505,6 +1742,19 @@ function NewCaseInner() {
         'agreementMode',
         'addressOwnership',
         'incorporationDate',
+        'agencyRelatedParty',
+        'agencyAppointedFor',
+        'agencyAdditional',
+        'agencyOtherBusiness',
+        'agencyReason',
+        'agencyTargets',
+        'agencyLocations',
+        'agencyCanInvest',
+        'agencyDcaPersonMet',
+        'agencyDcaStayingSince',
+        'agencyDcaOwnership',
+        'agencyDcaPermanentAddress',
+        'agencyDcaOrgProcess',
         'bankAccount',
         'bankName',
         'branch',
@@ -1565,6 +1815,7 @@ function NewCaseInner() {
         <SubmittedDialog
           caseRef={result.ref}
           resubmitted={kind === 'resubmit'}
+          evaluation={categoryHasEvaluation(f.categoryKey)}
           onOpen={() => router.push(`/cases/${result.id}`)}
           onList={() => router.push('/cases')}
         />
@@ -1617,31 +1868,39 @@ function NewCaseInner() {
           </label>
         ))}
       </div>
-      <span className="field-hint">
-        Owned by the vendor, on a long-term lease, or on rent / leave and licence.
-      </span>
     </div>
   );
 
   return (
-    <main className="wrap">
-      <p className="crumbs">
-        <Link href="/cases">Cases</Link>
-      </p>
-      <h1>
-        {kind === 'resubmit'
-          ? 'Edit & resubmit case'
-          : kind === 'draft'
-            ? 'Continue your draft'
-            : 'Raise a vendor onboarding case'}
-      </h1>
-      <p className="lead">
-        {kind === 'resubmit'
-          ? 'Amend the details below and resubmit. The case is re-tiered and re-routed on submit.'
-          : kind === 'draft'
-            ? 'Pick up where you left off. Your changes save automatically; raise the case when it is complete.'
-            : 'Enter the vendor details on their behalf. The risk tier is computed on submit.'}
-      </p>
+    <main className="wrap caseform">
+      {viewMode && (
+        <p className="crumbs">
+          <Link href={`/stages/${gate}`}>{STAGE_LABELS[gate]} queue</Link>
+          {viewCase?.ref ? ` · ${viewCase.ref}` : ''}
+        </p>
+      )}
+      {!viewMode && (
+        <ol className="csteps fsteps" aria-label="Steps to raise the case">
+          {stepOrder.map((n, i) => {
+            const state = i < stepPos ? 'done' : i === stepPos ? 'current' : 'todo';
+            return (
+              <li
+                key={n}
+                className={`csteps__item is-${state}`}
+                aria-current={state === 'current' ? 'step' : undefined}
+              >
+                <span className="csteps__dot" aria-hidden="true">
+                  {state === 'done' ? <Icon name="tick" size={16} /> : i + 1}
+                </span>
+                <span className="csteps__label">{i === 0 ? 'Draft request' : STEPS[n].title}</span>
+                <span className="csteps__state">
+                  {state === 'done' ? 'Completed' : state === 'current' ? 'In Progress' : 'Pending'}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
       {remarks.length > 0 && (
         <div className="rv-alert rv-alert--warn" role="status">
           <Icon name="undo" size={18} />
@@ -1667,8 +1926,8 @@ function NewCaseInner() {
         </p>
       )}
 
-      <p className="step-label" aria-live="polite">
-        Step {stepPos + 1} of {stepOrder.length} · <strong>{STEPS[step].title}</strong>
+      <p className="sr-only" aria-live="polite">
+        Step {stepPos + 1} of {stepOrder.length}: {STEPS[step].title}
       </p>
 
       <form
@@ -1688,6 +1947,7 @@ function NewCaseInner() {
       >
         {unlocked && step === REVIEW_STEP && (
           <ReviewHero
+            viewFor={viewMode ? gate : undefined}
             name={f.legalName}
             sub={[
               selectedCat?.name,
@@ -1735,11 +1995,11 @@ function NewCaseInner() {
         )}
         <div data-step="0" hidden={step !== 0 && step !== REVIEW_STEP}>
           {step === REVIEW_STEP && (
-            <ReviewBar title="Vendor & tax details" onEdit={() => goTo(0)} />
+            <ReviewBar title="Vendor & tax details" onEdit={viewMode ? undefined : () => goTo(0)} />
           )}
           <fieldset className="formstep" disabled={step === REVIEW_STEP}>
             <section className="card">
-              <h2>Vendor</h2>
+              <SectionTitle icon="building">Vendor</SectionTitle>
               <div className="grid2">
                 <label>
                   Vendor category
@@ -1777,12 +2037,9 @@ function NewCaseInner() {
             </section>
 
             <section className="card">
-              <h2>{isForeign ? 'Vendor details' : 'Tax identifiers'}</h2>
-              <p className="section-intro">
-                {isForeign
-                  ? "A foreign vendor has no PAN or GST. Enter the legal name and address as on the vendor's records."
-                  : 'Enter the PAN — its registry details and any MSME / Udyam registration load automatically. Then pick a GSTIN and fetch its details to add GST information.'}
-              </p>
+              <SectionTitle icon="receipt">
+                {isForeign ? 'Vendor details' : 'Tax identifiers'}
+              </SectionTitle>
               <div className="grid2">
                 {!isForeign && (
                   <label>
@@ -1792,36 +2049,74 @@ function NewCaseInner() {
                       onChange={(e) => set('pan', e.target.value.toUpperCase())}
                       placeholder="ABCDE1234F"
                       maxLength={10}
-                      readOnly={panLocked}
+                      readOnly={panLocked || panChk.loading}
                       className={panErr ? 'is-invalid' : ''}
                     />
-                    {panLocked ? (
-                      <span className="field-ok">PAN verified when this case was raised.</span>
-                    ) : panErr ? (
-                      <span className="field-err">{panErr}</span>
-                    ) : panChk.loading ? (
-                      <LookupProgress
-                        label="Checking the PAN with the income-tax registry"
-                        steps={[
-                          'Connecting to the income-tax registry…',
-                          'Fetching PAN holder details…',
-                          'Checking PAN–Aadhaar link status…',
-                          'Looking up GSTINs linked to this PAN…',
-                          'Almost done…',
-                        ]}
-                      />
-                    ) : panChk.result?.verified ? (
-                      <span className="field-ok">
-                        Verified{panChk.result.name ? `: ${panChk.result.name}` : ''}
-                        {panChk.result.status ? ` (${panChk.result.status})` : ''}
-                      </span>
-                    ) : panChk.result?.message ? (
-                      <span className="field-hint">{panChk.result.message}</span>
-                    ) : (
-                      <span className="field-cap">
-                        Checked automatically against the income-tax registry.
-                      </span>
+                    {panErr ? <span className="field-err">{panErr}</span> : null}
+                  </label>
+                )}
+                {!isForeign && (!panLocked || f.panHolderName) && (
+                  <label>
+                    PAN holder name (as per PAN)
+                    <input
+                      value={f.panHolderName}
+                      onChange={(e) => set('panHolderName', e.target.value)}
+                      placeholder="Exactly as printed on the PAN card"
+                      maxLength={200}
+                      readOnly={panLocked || panChk.loading}
+                    />
+                  </label>
+                )}
+                {!isForeign && (!panLocked || f.panDob) && (
+                  <label>
+                    {panDateLabel(f.pan)}
+                    <input
+                      type={masked(f.panDob) ? 'text' : 'date'}
+                      max={today()}
+                      value={f.panDob}
+                      onChange={(e) => set('panDob', e.target.value)}
+                      readOnly={panLocked || panChk.loading}
+                    />
+                  </label>
+                )}
+                {!isForeign && (
+                  <div className="span2 pan-verify">
+                    {!panLocked && (
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        onClick={() => void verifyPan()}
+                        disabled={!panReady || panChk.loading || panVerified}
+                      >
+                        {panChk.loading
+                          ? 'Verifying…'
+                          : panStatus === 'failed' || panStatus === 'partially_matched'
+                            ? 'Verify again'
+                            : 'Verify PAN'}
+                      </button>
                     )}
+                    <span className="pan-verify__state" role="status">
+                      <span className={`pill pill--${PAN_STATUS_TONE[panStatus]}`}>
+                        {PAN_CHECK_STATUS_LABELS[panStatus]}
+                      </span>
+                      <span
+                        className={
+                          panStatus === 'failed' || panStatus === 'partially_matched'
+                            ? 'field-err'
+                            : 'field-cap'
+                        }
+                      >
+                        {panLocked
+                          ? 'PAN verified when this case was raised.'
+                          : panStatus === 'not_initiated'
+                            ? 'Enter the PAN, holder name and date, then verify. The rest of the form opens once they all match.'
+                            : panStatus === 'in_progress'
+                              ? 'Checking with the income-tax records. This can take up to two minutes.'
+                              : panStatus === 'verified'
+                                ? 'PAN, name and date all match.'
+                                : panChk.result?.message}
+                      </span>
+                    </span>
                     {panVerified && msmeChk.loading ? (
                       <span className="field-cap">Checking MSME / Udyam registration…</span>
                     ) : panVerified && msmeChk.result && !msmeChk.result.verified ? (
@@ -1829,26 +2124,21 @@ function NewCaseInner() {
                         {msmeChk.result.message ?? 'No MSME / Udyam registration for this PAN.'}
                       </span>
                     ) : null}
-                  </label>
+                  </div>
                 )}
                 {panVerified && panLocked && (
                   <label>
                     GST No.
-                    <input
-                      value={f.gstin}
-                      onChange={(e) => set('gstin', e.target.value.toUpperCase())}
-                      placeholder="27ABCDE1234F1Z5"
-                      maxLength={15}
-                      className={gstErr ? 'is-invalid' : ''}
-                    />
-                    {gstErr ? (
-                      <span className="field-err">{gstErr}</span>
-                    ) : (
-                      <span className="field-cap">
-                        Edit the GSTIN if needed, then fetch its details.
-                      </span>
-                    )}
-                    <div className="row-actions">
+                    <div className="field-action">
+                      <div className="field-action__input">
+                        <input
+                          value={f.gstin}
+                          onChange={(e) => set('gstin', e.target.value.toUpperCase())}
+                          placeholder="27ABCDE1234F1Z5"
+                          maxLength={15}
+                          className={gstErr ? 'is-invalid' : ''}
+                        />
+                      </div>
                       <button
                         type="button"
                         className="btn btn--sm"
@@ -1859,64 +2149,57 @@ function NewCaseInner() {
                       >
                         {gstChk.loading ? 'Fetching GST details…' : 'Fetch GST details'}
                       </button>
-                      {gstChk.result && !gstChk.result.verified && gstChk.result.message ? (
-                        <span className="field-hint">{gstChk.result.message}</span>
-                      ) : null}
                     </div>
+                    {gstErr ? <span className="field-err">{gstErr}</span> : null}
+                    {gstChk.result && !gstChk.result.verified && gstChk.result.message ? (
+                      <span className="field-hint">{gstChk.result.message}</span>
+                    ) : null}
                   </label>
                 )}
                 {panVerified && !panLocked && (
                   <label>
                     GST No.
-                    <select
-                      value={gstOther ? '__other__' : f.gstin}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        if (v === '__other__') {
-                          setGstOther(true);
-                          set('gstin', '');
-                        } else {
-                          setGstOther(false);
-                          set('gstin', v);
-                        }
-                      }}
-                    >
-                      <option value="">
-                        {panChk.loading
-                          ? 'Fetching GSTINs…'
-                          : gstList.length
-                            ? 'Select GSTIN…'
-                            : 'No GSTINs found for this PAN'}
-                      </option>
-                      {gstList.map((g) => (
-                        <option key={g.gstin} value={g.gstin}>
-                          {g.gstin}
-                          {g.authStatus ? ` (${g.authStatus})` : ''}
-                        </option>
-                      ))}
-                      <option value="__other__">Other (enter manually)</option>
-                    </select>
-                    {gstOther && (
-                      <input
-                        value={f.gstin}
-                        onChange={(e) => set('gstin', e.target.value.toUpperCase())}
-                        placeholder="27ABCDE1234F1Z5"
-                        maxLength={15}
-                        className={gstErr ? 'is-invalid' : ''}
-                        style={{ marginTop: 6 }}
-                      />
-                    )}
-                    {gstErr ? (
-                      <span className="field-err">{gstErr}</span>
-                    ) : gstRes?.valid && f.pan ? (
-                      <span className="field-ok">GSTIN valid and matches PAN.</span>
-                    ) : (
-                      <span className="field-cap">
-                        GSTINs linked to the PAN load automatically. Pick one (or add another), then
-                        fetch its registration details.
-                      </span>
-                    )}
-                    <div className="row-actions">
+                    <div className="field-action">
+                      <div className="field-action__input">
+                        <select
+                          value={gstOther ? '__other__' : f.gstin}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            if (v === '__other__') {
+                              setGstOther(true);
+                              set('gstin', '');
+                            } else {
+                              setGstOther(false);
+                              set('gstin', v);
+                            }
+                          }}
+                        >
+                          <option value="">
+                            {panChk.loading
+                              ? 'Fetching GSTINs…'
+                              : gstList.length
+                                ? 'Select GSTIN…'
+                                : 'No GSTINs found for this PAN'}
+                          </option>
+                          {gstList.map((g) => (
+                            <option key={g.gstin} value={g.gstin}>
+                              {g.gstin}
+                              {g.authStatus ? ` (${g.authStatus})` : ''}
+                            </option>
+                          ))}
+                          <option value="__other__">Other (enter manually)</option>
+                        </select>
+                        {gstOther && (
+                          <input
+                            value={f.gstin}
+                            onChange={(e) => set('gstin', e.target.value.toUpperCase())}
+                            placeholder="27ABCDE1234F1Z5"
+                            maxLength={15}
+                            className={gstErr ? 'is-invalid' : ''}
+                            style={{ marginTop: 6 }}
+                          />
+                        )}
+                      </div>
                       <button
                         type="button"
                         className="btn btn--sm"
@@ -1927,10 +2210,15 @@ function NewCaseInner() {
                       >
                         {gstChk.loading ? 'Fetching GST details…' : 'Fetch GST details'}
                       </button>
-                      {gstChk.result && !gstChk.result.verified && gstChk.result.message ? (
-                        <span className="field-hint">{gstChk.result.message}</span>
-                      ) : null}
                     </div>
+                    {gstErr ? (
+                      <span className="field-err">{gstErr}</span>
+                    ) : gstRes?.valid && f.pan ? (
+                      <span className="field-ok">GSTIN valid and matches PAN.</span>
+                    ) : null}
+                    {gstChk.result && !gstChk.result.verified && gstChk.result.message ? (
+                      <span className="field-hint">{gstChk.result.message}</span>
+                    ) : null}
                   </label>
                 )}
 
@@ -1951,23 +2239,17 @@ function NewCaseInner() {
                         </option>
                       ))}
                     </select>
-                    <span className="field-hint">
-                      {panSuggestion && f.constitution === panSuggestion.value
-                        ? (panSuggestion.note ?? 'Selected from the PAN.') + ' Change it if needed.'
-                        : "Select the vendor's type of constitution."}
-                    </span>
+                    {panSuggestion && f.constitution === panSuggestion.value && (
+                      <span className="field-hint">
+                        {(panSuggestion.note ?? 'Selected from the PAN.') + ' Change it if needed.'}
+                      </span>
+                    )}
                   </label>
                 )}
 
                 {(noGst || isForeign) && (
                   <fieldset className="span2 noGst">
                     <legend>Vendor address</legend>
-                    {!isForeign && (
-                      <p className="field-cap noGst__note">
-                        This PAN has no GST registration, so the address can&apos;t be fetched.
-                        Enter it as on the vendor&apos;s records.
-                      </p>
-                    )}
                     <div className="grid2">
                       <label className="span2">
                         Legal name
@@ -2119,18 +2401,10 @@ function NewCaseInner() {
                     </div>
                     <dl className="panbox__grid">
                       <Detail label="Name" value={panChk.result.fields.name} />
-                      <Detail label="Father's name" value={panChk.result.fields.fatherName} />
-                      <Detail label="Category" value={panChk.result.fields.category} />
                       <Detail label="PAN status" value={panChk.result.fields.panStatus} />
                       <Detail
                         label="Aadhaar link status"
-                        value={
-                          panChk.result.fields.aadhaarLinked === true
-                            ? `Linked${panChk.result.fields.maskedAadhaar ? ` (${panChk.result.fields.maskedAadhaar})` : ''}`
-                            : panChk.result.fields.aadhaarLinked === false
-                              ? 'PAN not linked with Aadhaar'
-                              : (panChk.result.fields.aadhaarStatus ?? 'Not available')
-                        }
+                        value={panChk.result.fields.aadhaarStatus ?? 'Not available'}
                       />
                     </dl>
                   </div>
@@ -2247,16 +2521,10 @@ function NewCaseInner() {
               </div>
             </section>
 
-            {!unlocked && (
-              <p className="note">
-                Verify the vendor&apos;s PAN above to continue filling the case.
-              </p>
-            )}
-
             {unlocked && (
               <>
                 <section className="card">
-                  <h2>Bank details</h2>
+                  <SectionTitle icon="bank">Bank details</SectionTitle>
                   <div className="grid2">
                     {isForeign && (
                       <label className="span2">
@@ -2427,6 +2695,129 @@ function NewCaseInner() {
                   </div>
                 </section>
 
+                <section className="card">
+                  <SectionTitle icon="pencil">Authorized signatory</SectionTitle>
+                  <div className="grid2">
+                    <label>
+                      {isForeign ? 'Name' : 'Name (as per Aadhaar)'}
+                      <input
+                        required
+                        value={f.signatoryName}
+                        onChange={(e) => set('signatoryName', e.target.value)}
+                        placeholder={isForeign ? 'Full name' : 'Full name as on Aadhaar'}
+                      />
+                    </label>
+                    {!isForeign && (
+                      <label>
+                        PAN No.
+                        <input
+                          required
+                          value={f.signatoryPan}
+                          onChange={(e) => set('signatoryPan', e.target.value.toUpperCase())}
+                          placeholder="ABCDE1234F"
+                          maxLength={10}
+                          className={sigPanErr ? 'is-invalid' : ''}
+                        />
+                        {sigPanErr ? <span className="field-err">{sigPanErr}</span> : null}
+                      </label>
+                    )}
+                    <label>
+                      {isForeign ? 'Contact No.' : 'Mobile No.'}
+                      <input
+                        required
+                        value={f.signatoryMobile}
+                        onChange={(e) =>
+                          set(
+                            'signatoryMobile',
+                            isForeign
+                              ? e.target.value.replace(/[^\d+ -]/g, '').slice(0, 20)
+                              : e.target.value.replace(/\D/g, '').slice(0, 10),
+                          )
+                        }
+                        placeholder={isForeign ? '+44 20 7946 0958' : '9876543210'}
+                        inputMode="tel"
+                        maxLength={isForeign ? 20 : 10}
+                        className={sigMobileErr ? 'is-invalid' : ''}
+                      />
+                      {sigMobileErr ? <span className="field-err">{sigMobileErr}</span> : null}
+                    </label>
+                    <label>
+                      Email ID
+                      <input
+                        type="email"
+                        required
+                        value={f.signatoryEmail}
+                        onChange={(e) => set('signatoryEmail', e.target.value)}
+                        placeholder="name@company.com"
+                        className={sigEmailErr ? 'is-invalid' : ''}
+                      />
+                      {sigEmailErr ? <span className="field-err">{sigEmailErr}</span> : null}
+                    </label>
+                  </div>
+                </section>
+
+                <section className="card">
+                  <SectionTitle icon="user">Business SPOC</SectionTitle>
+                  <label className="checkbox" style={{ marginBottom: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={spocSame}
+                      onChange={(e) => setSpocSame(e.target.checked)}
+                    />
+                    Same as authorised signatory
+                  </label>
+                  <div className="grid2">
+                    <label>
+                      SPOC name
+                      <input
+                        required
+                        value={f.contactName}
+                        disabled={spocSame}
+                        onChange={(e) => set('contactName', e.target.value)}
+                        placeholder="Full name"
+                      />
+                    </label>
+                    <label>
+                      SPOC email
+                      <input
+                        type="email"
+                        required
+                        value={f.contactEmail}
+                        disabled={spocSame}
+                        onChange={(e) => set('contactEmail', e.target.value)}
+                        placeholder="name@company.com"
+                        className={spocEmailErr ? 'is-invalid' : ''}
+                      />
+                      {spocEmailErr && !spocSame ? (
+                        <span className="field-err">{spocEmailErr}</span>
+                      ) : null}
+                    </label>
+                    <label>
+                      SPOC phone
+                      <input
+                        required
+                        value={f.contactPhone}
+                        disabled={spocSame}
+                        onChange={(e) =>
+                          set(
+                            'contactPhone',
+                            isForeign
+                              ? e.target.value.replace(/[^\d+ -]/g, '').slice(0, 20)
+                              : e.target.value.replace(/\D/g, '').slice(0, 10),
+                          )
+                        }
+                        placeholder={isForeign ? '+44 20 7946 0958' : '9876543210'}
+                        inputMode="tel"
+                        maxLength={isForeign ? 20 : 10}
+                        className={spocPhoneErr ? 'is-invalid' : ''}
+                      />
+                      {spocPhoneErr && !spocSame ? (
+                        <span className="field-err">{spocPhoneErr}</span>
+                      ) : null}
+                    </label>
+                  </div>
+                </section>
+
                 <div className="req__actions">
                   <button className="btn" type="button" onClick={() => goTo(1)}>
                     Next
@@ -2439,19 +2830,14 @@ function NewCaseInner() {
         </div>
 
         <div data-step="1" hidden={step !== 1 && step !== REVIEW_STEP}>
-          {step === REVIEW_STEP && <ReviewBar title="Team structure" onEdit={() => goTo(1)} />}
+          {step === REVIEW_STEP && (
+            <ReviewBar title="Team structure" onEdit={viewMode ? undefined : () => goTo(1)} />
+          )}
           <fieldset className="formstep" disabled={step === REVIEW_STEP}>
             {unlocked && (
               <>
                 <section className="card">
-                  <h2>Team structure</h2>
-                  <p className="section-intro">
-                    These are the people who support and approve this vendor. Each line is filled in
-                    from the team structure master for the proposer. To raise the case on a
-                    colleague&apos;s behalf, pick them as the proposer and their team loads. To use
-                    someone else for one role, pick their email and their name fills in. The master
-                    itself is not changed.
-                  </p>
+                  <SectionTitle icon="users">Team structure</SectionTitle>
                   <TeamStructureEditor
                     info={teamInfo}
                     overrides={teamOv}
@@ -2480,16 +2866,14 @@ function NewCaseInner() {
           </fieldset>
         </div>
         <div data-step="2" hidden={step !== 2 && step !== REVIEW_STEP}>
-          {step === REVIEW_STEP && <ReviewBar title="Questionnaire" onEdit={() => goTo(2)} />}
+          {step === REVIEW_STEP && (
+            <ReviewBar title="Questionnaire" onEdit={viewMode ? undefined : () => goTo(2)} />
+          )}
           <fieldset className="formstep" disabled={step === REVIEW_STEP}>
             {unlocked && (
               <>
                 <section className="card">
-                  <h2>Information security</h2>
-                  <p className="section-intro">
-                    If the vendor needs any IT access or access to systems, network, applications or
-                    PII, the case is routed to InfoSec for review before it proceeds.
-                  </p>
+                  <SectionTitle icon="shield">Information security</SectionTitle>
                   <div className="qlist">
                     {INFOSEC_QUESTIONS.map((q) => {
                       const val = (f as unknown as Record<string, string>)[q.key];
@@ -2523,7 +2907,7 @@ function NewCaseInner() {
                 </section>
 
                 <section className="card">
-                  <h2>Vendor agreement</h2>
+                  <SectionTitle icon="doc">Vendor agreement</SectionTitle>
                   <div className="qlist">
                     {isForeign && (
                       <div className="qrow">
@@ -2591,141 +2975,319 @@ function NewCaseInner() {
                       </div>
                     )}
                   </div>
-                  {agreementAsked && f.agreementMode === 'manual' && (
-                    <p className="muted tiny" style={{ marginTop: 10 }}>
-                      After you submit, upload the draft agreement on the case to send it to Legal.
-                    </p>
-                  )}
                 </section>
 
-                <section className="card">
-                  <h2>Authorized signatory</h2>
-                  <p className="section-intro">
-                    The person legally authorised to sign on behalf of the vendor.
-                  </p>
-                  <div className="grid2">
-                    <label>
-                      {isForeign ? 'Name' : 'Name (as per Aadhaar)'}
-                      <input
-                        required
-                        value={f.signatoryName}
-                        onChange={(e) => set('signatoryName', e.target.value)}
-                        placeholder={isForeign ? 'Full name' : 'Full name as on Aadhaar'}
+                {agencyAsked && (
+                  <section className="card">
+                    <SectionTitle icon="briefcase">Agency details</SectionTitle>
+                    <div className="grid2 grid2--even">
+                      <MultiSelect
+                        label="Loan product"
+                        options={opts('loan_product')}
+                        value={f.agencyLoanProducts}
+                        onChange={(v) => setList('agencyLoanProducts', v)}
                       />
-                    </label>
-                    {!isForeign && (
+                      <MultiSelect
+                        label="Bucket(s)"
+                        options={opts('bucket')}
+                        value={f.agencyBuckets}
+                        onChange={(v) => setList('agencyBuckets', v)}
+                      />
+                      <MultiSelect
+                        label="Products"
+                        options={opts('agency_product')}
+                        value={f.agencyProducts}
+                        onChange={(v) => setList('agencyProducts', v)}
+                      />
                       <label>
-                        PAN No.
-                        <input
+                        <span>
+                          Is the agency related to Hero FinCorp or any group company of Hero?
+                          <span className="req-star" aria-hidden="true">
+                            {' '}
+                            *
+                          </span>
+                        </span>
+                        <select
                           required
-                          value={f.signatoryPan}
-                          onChange={(e) => set('signatoryPan', e.target.value.toUpperCase())}
-                          placeholder="ABCDE1234F"
-                          maxLength={10}
-                          className={sigPanErr ? 'is-invalid' : ''}
-                        />
-                        {sigPanErr ? <span className="field-err">{sigPanErr}</span> : null}
+                          value={f.agencyRelatedParty}
+                          onChange={(e) => set('agencyRelatedParty', e.target.value)}
+                        >
+                          <option value="">Select…</option>
+                          {[
+                            ...opts('related_party'),
+                            ...(f.agencyRelatedParty &&
+                            !opts('related_party').includes(f.agencyRelatedParty)
+                              ? [f.agencyRelatedParty]
+                              : []),
+                          ].map((o) => (
+                            <option key={o}>{o}</option>
+                          ))}
+                        </select>
                       </label>
-                    )}
-                    <label>
-                      {isForeign ? 'Contact No.' : 'Mobile No.'}
-                      <input
-                        required
-                        value={f.signatoryMobile}
-                        onChange={(e) =>
-                          set(
-                            'signatoryMobile',
-                            isForeign
-                              ? e.target.value.replace(/[^\d+ -]/g, '').slice(0, 20)
-                              : e.target.value.replace(/\D/g, '').slice(0, 10),
-                          )
-                        }
-                        placeholder={isForeign ? '+44 20 7946 0958' : '9876543210'}
-                        inputMode="tel"
-                        maxLength={isForeign ? 20 : 10}
-                        className={sigMobileErr ? 'is-invalid' : ''}
-                      />
-                      {sigMobileErr ? <span className="field-err">{sigMobileErr}</span> : null}
-                    </label>
-                    <label>
-                      Email ID
-                      <input
-                        type="email"
-                        required
-                        value={f.signatoryEmail}
-                        onChange={(e) => set('signatoryEmail', e.target.value)}
-                        placeholder="name@company.com"
-                        className={sigEmailErr ? 'is-invalid' : ''}
-                      />
-                      {sigEmailErr ? <span className="field-err">{sigEmailErr}</span> : null}
-                    </label>
-                  </div>
-                </section>
+                      <label>
+                        Agency appointed for
+                        <select
+                          value={f.agencyAppointedFor}
+                          onChange={(e) => set('agencyAppointedFor', e.target.value)}
+                        >
+                          <option value="">Select…</option>
+                          {[
+                            ...opts('appointed_for'),
+                            ...(f.agencyAppointedFor &&
+                            !opts('appointed_for').includes(f.agencyAppointedFor)
+                              ? [f.agencyAppointedFor]
+                              : []),
+                          ].map((o) => (
+                            <option key={o}>{o}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <div
+                        className="pick"
+                        role="radiogroup"
+                        aria-label="Is it an additional / replacement agency?"
+                      >
+                        <span className="pick__label">
+                          Is it an additional / replacement agency?
+                        </span>
+                        <div className="pick__opts">
+                          {(['yes', 'no'] as const).map((v) => (
+                            <label
+                              key={v}
+                              className={`pick__opt${f.agencyAdditional === v ? ' is-on' : ''}`}
+                            >
+                              <input
+                                type="radio"
+                                name="agencyAdditional"
+                                checked={f.agencyAdditional === v}
+                                onChange={() => set('agencyAdditional', v)}
+                              />
+                              {v === 'yes' ? 'Yes' : 'No'}
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                      <label>
+                        Any other business handled by the agency (details)
+                        <input
+                          maxLength={1000}
+                          value={f.agencyOtherBusiness}
+                          onChange={(e) => set('agencyOtherBusiness', e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        Plan / targets given to the agency
+                        <input
+                          maxLength={1000}
+                          value={f.agencyTargets}
+                          onChange={(e) => set('agencyTargets', e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        Location(s) to be handled
+                        <input
+                          maxLength={1000}
+                          value={f.agencyLocations}
+                          onChange={(e) => set('agencyLocations', e.target.value)}
+                        />
+                      </label>
+                      <label className="span2">
+                        Comment: the reason for appointing the agency
+                        <input
+                          maxLength={1000}
+                          value={f.agencyReason}
+                          onChange={(e) => set('agencyReason', e.target.value)}
+                        />
+                      </label>
+                    </div>
+                  </section>
+                )}
 
-                <section className="card">
-                  <h2>Business SPOC</h2>
-                  <p className="section-intro">
-                    Single point of contact at the vendor for this onboarding.
-                  </p>
-                  <label className="checkbox" style={{ marginBottom: 12 }}>
-                    <input
-                      type="checkbox"
-                      checked={spocSame}
-                      onChange={(e) => setSpocSame(e.target.checked)}
-                    />
-                    Same as authorised signatory
-                  </label>
-                  <div className="grid2">
-                    <label>
-                      SPOC name
+                {agencyAsked && (
+                  <section className="card">
+                    <SectionTitle icon="comment">{AGENCY_REFERENCES_TITLE}</SectionTitle>
+                    <GridToolbar
+                      noun="reference"
+                      count={f.agencyReferences.length}
+                      min={AGENCY_REFERENCES_MIN}
+                      max={AGENCY_REFERENCES_MAX}
+                      pick={agencyRefPick}
+                      onAdd={addAgencyRef}
+                      onRemove={removeAgencyRefs}
+                    >
+                      {f.agencyReferences.length} added · minimum {AGENCY_REFERENCES_MIN}
+                    </GridToolbar>
+                    <div className="partners__scroll">
+                      <table className="partners__tbl partners__tbl--refs">
+                        <thead>
+                          <tr>
+                            <PickAllCell pick={agencyRefPick} noun="reference" />
+                            {AGENCY_REFERENCE_FIELDS.map((k) => (
+                              <th key={k}>
+                                {AGENCY_REFERENCE_LABELS[k]}
+                                <span className="req-star" aria-hidden="true">
+                                  *
+                                </span>
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {f.agencyReferences.map((r, i) => (
+                            <tr key={i} className={agencyRefPick.has(i) ? 'is-picked' : undefined}>
+                              <PickCell pick={agencyRefPick} i={i} noun="reference" />
+                              {AGENCY_REFERENCE_FIELDS.map((k) => (
+                                <td key={k}>
+                                  {k === 'feedback' ? (
+                                    <textarea
+                                      required
+                                      rows={2}
+                                      aria-label={`Reference given by agency ${i + 1}: ${AGENCY_REFERENCE_LABELS[k]}`}
+                                      value={r[k]}
+                                      maxLength={AGENCY_REFERENCE_MAX[k]}
+                                      onChange={(e) => setAgencyRef(i, { [k]: e.target.value })}
+                                    />
+                                  ) : (
+                                    <input
+                                      required
+                                      aria-label={`Reference given by agency ${i + 1}: ${AGENCY_REFERENCE_LABELS[k]}`}
+                                      value={r[k]}
+                                      maxLength={AGENCY_REFERENCE_MAX[k]}
+                                      onChange={(e) => setAgencyRef(i, { [k]: e.target.value })}
+                                    />
+                                  )}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
+
+                {agencyAsked && (
+                  <section className="card">
+                    <SectionTitle icon="layers">Infrastructure of agency</SectionTitle>
+                    {AGENCY_INFRA_GROUPS.map((g) => (
+                      <fieldset key={g.label} className="infra-grp">
+                        <legend>{g.label}</legend>
+                        <div className="infra-grp__fields">
+                          {g.fields.map((k) => (
+                            <label key={k}>
+                              {g.fields.length > 1 ? (
+                                AGENCY_INFRA_LABELS[k]
+                              ) : (
+                                <span className="sr-only">{AGENCY_INFRA_LABELS[k]}</span>
+                              )}
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min={0}
+                                max={100000}
+                                step={1}
+                                value={f[k]}
+                                onChange={(e) => set(k, e.target.value.replace(/[^0-9]/g, ''))}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+                    ))}
+                    <label className="infra-grp infra-grp--wide">
+                      {AGENCY_INVEST_LABEL}
                       <input
-                        required
-                        value={f.contactName}
-                        disabled={spocSame}
-                        onChange={(e) => set('contactName', e.target.value)}
-                        placeholder="Full name"
+                        maxLength={1000}
+                        value={f.agencyCanInvest}
+                        onChange={(e) => set('agencyCanInvest', e.target.value)}
                       />
                     </label>
-                    <label>
-                      SPOC email
-                      <input
-                        type="email"
-                        required
-                        value={f.contactEmail}
-                        disabled={spocSame}
-                        onChange={(e) => set('contactEmail', e.target.value)}
-                        placeholder="name@company.com"
-                        className={spocEmailErr ? 'is-invalid' : ''}
-                      />
-                      {spocEmailErr && !spocSame ? (
-                        <span className="field-err">{spocEmailErr}</span>
-                      ) : null}
-                    </label>
-                    <label>
-                      SPOC phone
-                      <input
-                        required
-                        value={f.contactPhone}
-                        disabled={spocSame}
-                        onChange={(e) =>
-                          set(
-                            'contactPhone',
-                            isForeign
-                              ? e.target.value.replace(/[^\d+ -]/g, '').slice(0, 20)
-                              : e.target.value.replace(/\D/g, '').slice(0, 10),
-                          )
-                        }
-                        placeholder={isForeign ? '+44 20 7946 0958' : '9876543210'}
-                        inputMode="tel"
-                        maxLength={isForeign ? 20 : 10}
-                        className={spocPhoneErr ? 'is-invalid' : ''}
-                      />
-                      {spocPhoneErr && !spocSame ? (
-                        <span className="field-err">{spocPhoneErr}</span>
-                      ) : null}
-                    </label>
-                  </div>
-                </section>
+                  </section>
+                )}
+
+                {agencyAsked && (
+                  <section className="card">
+                    <SectionTitle icon="search">DCA analysis</SectionTitle>
+                    <div className="grid2 grid2--even">
+                      {AGENCY_DCA_FIELDS.map((k) =>
+                        k === 'agencyDcaOrgProcess' ? (
+                          <label key={k} className="span2">
+                            {AGENCY_DCA_LABELS[k]}
+                            <textarea
+                              rows={3}
+                              maxLength={1000}
+                              value={f[k]}
+                              onChange={(e) => set(k, e.target.value)}
+                            />
+                          </label>
+                        ) : (
+                          <label
+                            key={k}
+                            className={k === 'agencyDcaPermanentAddress' ? 'span2' : undefined}
+                          >
+                            {AGENCY_DCA_LABELS[k]}
+                            <input
+                              maxLength={1000}
+                              value={f[k]}
+                              onChange={(e) => set(k, e.target.value)}
+                            />
+                          </label>
+                        ),
+                      )}
+                    </div>
+                  </section>
+                )}
+
+                {agencyAsked && (
+                  <section className="card">
+                    <SectionTitle icon="chart">{AGENCY_PERF_TITLE}</SectionTitle>
+                    <div className="scroll-area">
+                      <table className="perf-grid">
+                        <thead>
+                          <tr>
+                            <th scope="col">
+                              <span className="sr-only">Indicator</span>
+                            </th>
+                            {AGENCY_PERF_BUCKETS.map((b) => (
+                              <th key={b.key} scope="col">
+                                {b.label}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {AGENCY_PERF_ROWS.map((r) => (
+                            <tr key={r.key}>
+                              <th scope="row">{r.label}</th>
+                              {AGENCY_PERF_BUCKETS.map((b) => {
+                                const k = agencyPerfField(r, b);
+                                return (
+                                  <td key={k}>
+                                    <span className="perf-grid__cell">
+                                      <input
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={0}
+                                        max={100}
+                                        step={1}
+                                        aria-label={`${r.label}, ${b.label} (%)`}
+                                        value={f[k]}
+                                        onChange={(e) =>
+                                          set(k, e.target.value.replace(/[^0-9]/g, ''))
+                                        }
+                                      />
+                                      <span aria-hidden="true">%</span>
+                                    </span>
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
 
                 <div className="req__actions">
                   <button className="btn btn--ghost" type="button" onClick={() => goTo(1)}>
@@ -2743,7 +3305,10 @@ function NewCaseInner() {
 
         <div data-step="3" hidden={step !== 3 && step !== REVIEW_STEP}>
           {step === REVIEW_STEP && (
-            <ReviewBar title="Management & references" onEdit={() => goTo(3)} />
+            <ReviewBar
+              title="Management & references"
+              onEdit={viewMode ? undefined : () => goTo(3)}
+            />
           )}
           <fieldset className="formstep" disabled={step === REVIEW_STEP}>
             {unlocked && (
@@ -2751,19 +3316,7 @@ function NewCaseInner() {
                 {/* Only when the constitution asks for people (or none is chosen yet). */}
                 {(!f.constitution || mgmtRole) && (
                   <section className="card">
-                    <h2>Management structure</h2>
-                    <p className="section-intro">
-                      {isConstitution(f.constitution) ? (
-                        <>
-                          Type of constitution:{' '}
-                          <strong>{CONSTITUTION_LABELS[f.constitution]}</strong>. The details asked
-                          depend on it.
-                        </>
-                      ) : (
-                        <>Select the type of constitution on the Vendor &amp; tax page first.</>
-                      )}{' '}
-                      Personal details are encrypted when saved.
-                    </p>
+                    <SectionTitle icon="flow">Management structure</SectionTitle>
                     {mgmtRole && (
                       <>
                         <h3>{MANAGEMENT[mgmtRole].noun} details</h3>
@@ -2805,11 +3358,7 @@ function NewCaseInner() {
                 )}
 
                 <section className="card">
-                  <h2>References</h2>
-                  <p className="section-intro">
-                    Give at least two references for the vendor. The contact name, legal name of the
-                    business and contact number are required.
-                  </p>
+                  <SectionTitle icon="userplus">{referencesTitle(f.categoryKey)}</SectionTitle>
                   <GridToolbar
                     noun="reference"
                     count={f.references.length}
@@ -2916,14 +3465,7 @@ function NewCaseInner() {
                 {/* RC limits are only asked for a used-car-loan dealer (Vendor Dealer UCL). */}
                 {categoryHasRcLimits(f.categoryKey) && (
                   <section className="card">
-                    <h2>RC limit</h2>
-                    <p className="section-intro">
-                      List the revolving credit (RC) limits the vendor holds with its financers. The
-                      sanction loan limit and the credit limit are worked out for you as the number
-                      of vehicles × {'\u20B9'}
-                      {RC_LIMIT_PER_VEHICLE.toLocaleString('en-IN')}. Leave this empty if there are
-                      none.
-                    </p>
+                    <SectionTitle icon="scales">RC limit</SectionTitle>
                     <GridToolbar
                       noun="RC limit"
                       count={f.rcLimits.length}
@@ -3057,7 +3599,6 @@ function NewCaseInner() {
             <>
               <div className="dk-step-head">
                 <h2>KYC</h2>
-                <p className="muted">Choose how to complete KYC for the authorised signatory.</p>
               </div>
               <section className="card">
                 <div className="qlist">
@@ -3093,11 +3634,7 @@ function NewCaseInner() {
               </section>
               {f.kycMode === 'manual' && (
                 <section className="card">
-                  <h2>KYC supporting documents</h2>
-                  <p className="section-intro">
-                    Upload the signatory&apos;s KYC documents (for example PAN, Aadhaar or passport
-                    copy). At least one document is needed to continue.
-                  </p>
+                  <SectionTitle icon="folder">KYC supporting documents</SectionTitle>
                   {kycCaseId ? (
                     <ManualKycDocs
                       caseId={kycCaseId}
@@ -3149,7 +3686,27 @@ function NewCaseInner() {
           )}
         </div>
         <div data-step={REVIEW_STEP} hidden={step !== REVIEW_STEP}>
-          {unlocked && step === REVIEW_STEP && (
+          {viewMode && gate === 'scm' && step === REVIEW_STEP && (
+            <ScmDecision
+              awaiting={!!viewCase?.awaiting}
+              busy={evalBusy}
+              remark={evalRemark}
+              onRemark={setEvalRemark}
+              onDecide={decideGate}
+            />
+          )}
+          {viewMode && gate === 'evaluation' && step === REVIEW_STEP && (
+            <EvaluationDecision
+              awaiting={!!viewCase?.awaiting}
+              busy={evalBusy}
+              sendBackOpen={sendBackOpen}
+              remark={evalRemark}
+              onRemark={setEvalRemark}
+              onOpenSendBack={setSendBackOpen}
+              onDecide={decideGate}
+            />
+          )}
+          {!viewMode && unlocked && step === REVIEW_STEP && (
             <>
               <label className="rvw-ack">
                 <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
@@ -3184,11 +3741,14 @@ function NewCaseInner() {
 function SubmittedDialog({
   caseRef,
   resubmitted,
+  evaluation = false,
   onOpen,
   onList,
 }: {
   caseRef: string;
   resubmitted: boolean;
+  /** A collection agency: the request goes to Evaluation Card first. */
+  evaluation?: boolean;
   onOpen: () => void;
   onList: () => void;
 }) {
@@ -3215,7 +3775,10 @@ function SubmittedDialog({
             been {resubmitted ? 'resubmitted' : 'submitted'} for review.
           </p>
           <p className="muted">
-            It is now with the review teams. You can follow its progress on the case page.
+            {evaluation
+              ? 'It is now with Evaluation Card, then SCM; the other reviews start once both approve.'
+              : 'It is now with the review teams.'}{' '}
+            You can follow its progress on the case page.
           </p>
         </div>
         <div className="dlg__foot">
@@ -3236,10 +3799,13 @@ function ReviewHero({
   name,
   sub,
   badges,
+  viewFor,
 }: {
   name: string;
   sub: string;
   badges: { label: string; tone: 'ok' | 'warn' | 'info' }[];
+  /** Evaluation Card or SCM: the approver reads the request; nothing can be edited. */
+  viewFor?: GateStage;
 }) {
   return (
     <>
@@ -3248,7 +3814,9 @@ function ReviewHero({
           {initials(name) || '?'}
         </span>
         <div className="rv2-hero__main">
-          <span className="rv2-hero__eyebrow">Review before you submit</span>
+          <span className="rv2-hero__eyebrow">
+            {viewFor ? `${STAGE_LABELS[viewFor]}: review` : 'Review before you submit'}
+          </span>
           <strong className="rv2-hero__name">{name || 'Vendor'}</strong>
           <span className="rv2-hero__sub">{sub}</span>
           <div className="rv2-badges">
@@ -3265,21 +3833,236 @@ function ReviewHero({
         </div>
       </div>
       <p className="rv2-note">
-        Below is the case exactly as filled in, read-only. Use <strong>Edit</strong> on a page to go
-        back and correct it.
+        {viewFor === 'scm' ? (
+          <>
+            Below is the request exactly as the proposer submitted it, read-only. Evaluation Card
+            has approved it. Approve or reject it at the end of the page, with a remark.
+          </>
+        ) : viewFor ? (
+          <>
+            Below is the request exactly as the proposer submitted it, read-only. Approve it to pass
+            it to SCM, or send it back for correction with a remark.
+          </>
+        ) : (
+          <>
+            Below is the case exactly as filled in, read-only. Use <strong>Edit</strong> on a page
+            to go back and correct it.
+          </>
+        )}
       </p>
     </>
   );
 }
 
+/** SCM's decision under the read-only request: approve or reject, always with a remark. */
+function ScmDecision({
+  awaiting,
+  busy,
+  remark,
+  onRemark,
+  onDecide,
+}: {
+  awaiting: boolean;
+  busy: boolean;
+  remark: string;
+  onRemark: (v: string) => void;
+  onDecide: (d: 'approve' | 'reject') => void;
+}) {
+  // Rejecting closes the case, so it asks once more.
+  const [confirming, setConfirming] = useState(false);
+  if (!awaiting) {
+    return (
+      <p className="note" role="status">
+        This request is not awaiting SCM, so there is nothing to decide.
+      </p>
+    );
+  }
+  const ready = !!remark.trim();
+  return (
+    <section className="card evd" aria-label="SCM Approval and Feedback">
+      <SectionTitle icon="comment">SCM Approval and Feedback</SectionTitle>
+      <label>
+        <span>
+          Remark / feedback
+          <span className="req-star" aria-hidden="true">
+            {' '}
+            *
+          </span>
+        </span>
+        <textarea
+          required
+          rows={3}
+          maxLength={2000}
+          value={remark}
+          readOnly={busy}
+          aria-describedby="scm-remark-hint"
+          onChange={(e) => onRemark(e.target.value)}
+        />
+      </label>
+      <p id="scm-remark-hint" className="field-cap">
+        Required to approve or reject. The proposer and the other reviewers can read it.
+      </p>
+      {confirming ? (
+        <div className="req__actions">
+          <span className="field-err" role="alert">
+            Rejecting closes this case. Reject it?
+          </span>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={busy}
+            onClick={() => setConfirming(false)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn--danger"
+            disabled={busy || !ready}
+            onClick={() => onDecide('reject')}
+          >
+            {busy ? 'Rejecting…' : 'Yes, reject'}
+          </button>
+        </div>
+      ) : (
+        <div className="req__actions">
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || !ready}
+            onClick={() => onDecide('approve')}
+          >
+            {busy ? 'Approving…' : 'Approve'}
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={busy || !ready}
+            onClick={() => setConfirming(true)}
+          >
+            Reject
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Evaluation Card's decision under the read-only request: approve, or send back with a remark. */
+function EvaluationDecision({
+  awaiting,
+  busy,
+  sendBackOpen,
+  remark,
+  onRemark,
+  onOpenSendBack,
+  onDecide,
+}: {
+  awaiting: boolean;
+  busy: boolean;
+  sendBackOpen: boolean;
+  remark: string;
+  onRemark: (v: string) => void;
+  onOpenSendBack: (open: boolean) => void;
+  onDecide: (d: 'approve' | 'sendback') => void;
+}) {
+  if (!awaiting) {
+    return (
+      <p className="note" role="status">
+        This request is not awaiting Evaluation Card, so there is nothing to decide.
+      </p>
+    );
+  }
+  return (
+    <section className="card evd" aria-label="Evaluation Card decision">
+      <SectionTitle icon="check">Evaluation Card decision</SectionTitle>
+      {sendBackOpen ? (
+        <>
+          <label>
+            <span>
+              Remark for the proposer: what needs correcting
+              <span className="req-star" aria-hidden="true">
+                {' '}
+                *
+              </span>
+            </span>
+            <textarea
+              required
+              rows={3}
+              maxLength={2000}
+              value={remark}
+              autoFocus
+              onChange={(e) => onRemark(e.target.value)}
+            />
+          </label>
+          <div className="req__actions">
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={busy}
+              onClick={() => onOpenSendBack(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || !remark.trim()}
+              onClick={() => onDecide('sendback')}
+            >
+              {busy ? 'Sending…' : 'Send back for correction'}
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="req__actions">
+          <button type="button" className="btn" disabled={busy} onClick={() => onDecide('approve')}>
+            {busy ? 'Approving…' : 'Approve'}
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={busy}
+            onClick={() => onOpenSendBack(true)}
+          >
+            Send back for correction
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+const PAN_STATUS_TONE: Record<PanCheckStatus, string> = {
+  not_initiated: 'draft',
+  in_progress: 'info',
+  verified: 'ok',
+  partially_matched: 'warn',
+  failed: 'danger',
+};
+
+/** Heading of a form section: its icon lights up while the user works in that section. */
+function SectionTitle({ icon, children }: { icon: string; children: ReactNode }) {
+  return (
+    <h2 className="sec-title">
+      <span className="sec-title__icon" aria-hidden="true">
+        <Icon name={icon} size={17} />
+      </span>
+      {children}
+    </h2>
+  );
+}
+
 /** Heading of one form page on the review step, with Edit to return to that page. */
-function ReviewBar({ title, onEdit }: { title: string; onEdit: () => void }) {
+function ReviewBar({ title, onEdit }: { title: string; onEdit?: () => void }) {
   return (
     <div className="rv2-bar">
       <h2>{title}</h2>
-      <button type="button" className="rv2-edit" onClick={onEdit}>
-        <Icon name="undo" size={14} /> Edit
-      </button>
+      {onEdit && (
+        <button type="button" className="rv2-edit" onClick={onEdit}>
+          <Icon name="undo" size={14} /> Edit
+        </button>
+      )}
     </div>
   );
 }

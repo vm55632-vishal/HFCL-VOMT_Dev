@@ -3,12 +3,37 @@
  * fans out to independent reviewers — FCU and Legal always, plus InfoSec when the IT/PII
  * questionnaire flagged it — who each act on their own per-stage record in parallel.
  *
- * Then the case runs through sequential steps, one after another: the optional approval levels
- * (L1 -> L2 -> L3; each vendor category chooses which it needs, none by default, and a case keeps
- * the levels it was submitted with), then Operation, then the SAP confirmation gate, where the SAP
- * role confirms the vendor into SAP/ERP (the final stage). While a sequential step is current,
- * `case.stage` holds its key. A foreign vendor skips FCU and Operation.
+ * Then the case runs through sequential steps, one after another: Operation, then the SAP
+ * confirmation gate, where the SAP role confirms the vendor into SAP/ERP (the final stage). While a
+ * sequential step is current, `case.stage` holds its key. A foreign vendor skips FCU and Operation.
  */
+
+import { categoryHasAgencyDetails } from './agency';
+
+/**
+ * Evaluation Card: a gate before the parallel reviews, for collection agencies (Vendor Collection).
+ * On submit the case goes only to the Evaluation Card approver (`case.stage = 'evaluation'`), who
+ * approves it (it then goes to SCM, see SCM_STAGE) or sends it back to the proposer with a remark; a
+ * resubmitted case returns to Evaluation Card. It cannot reject.
+ */
+export const EVALUATION_STAGE = 'evaluation' as const;
+export type EvaluationStage = typeof EVALUATION_STAGE;
+export const categoryHasEvaluation = (categoryKey?: string | null): boolean =>
+  categoryHasAgencyDetails(categoryKey);
+
+/**
+ * SCM Approval and Feedback: the second gate for collection agencies, opened when Evaluation Card
+ * approves (`case.stage = 'scm'`). The SCM approver reads the request and approves it (the parallel
+ * reviews then open) or rejects it (the case closes). A remark is required for both.
+ */
+export const SCM_STAGE = 'scm' as const;
+
+/** The gates a collection agency case passes one after another before its parallel reviews. */
+export const GATE_STAGES = [EVALUATION_STAGE, SCM_STAGE] as const;
+export type GateStage = (typeof GATE_STAGES)[number];
+export function isGateStage(v: unknown): v is GateStage {
+  return typeof v === 'string' && (GATE_STAGES as readonly string[]).includes(v);
+}
 
 /** Every reviewer stage with its own table + owning role (parallel ones and Operation). */
 export const REVIEW_STAGES = ['infosec', 'fcu', 'operation', 'legal'] as const;
@@ -21,48 +46,29 @@ export const PARALLEL_STAGES = [
   'legal',
 ] as const satisfies readonly ReviewStage[];
 
-/** Operation runs on its own after the parallel reviews and approval levels, just before SAP. */
+/** Operation runs on its own after the parallel reviews, just before SAP. */
 export const OPERATION_STAGE = 'operation' as const;
 
-/** Sequential approval levels, in the order they run. Each has its own table + owning role. */
-export const APPROVAL_LEVELS = ['l1', 'l2', 'l3'] as const;
-export type ApprovalLevel = (typeof APPROVAL_LEVELS)[number];
-
-export function isApprovalLevel(v: unknown): v is ApprovalLevel {
-  return typeof v === 'string' && (APPROVAL_LEVELS as readonly string[]).includes(v);
-}
-
-/** Clean a configured list of levels: known levels only, no repeats, in L1 -> L2 -> L3 order. */
-export function normaliseApprovalLevels(
-  levels: readonly unknown[] | null | undefined,
-): ApprovalLevel[] {
-  const set = new Set((levels ?? []).filter(isApprovalLevel));
-  return APPROVAL_LEVELS.filter((l) => set.has(l));
-}
-
-/** A step that runs on its own, one after another: an approval level, or Operation. */
-export type SequentialStage = ApprovalLevel | typeof OPERATION_STAGE;
+/** A step that runs on its own after the parallel reviews, before SAP confirmation. */
+export type SequentialStage = typeof OPERATION_STAGE;
 
 export function isSequentialStage(v: unknown): v is SequentialStage {
-  return isApprovalLevel(v) || v === OPERATION_STAGE;
+  return v === OPERATION_STAGE;
 }
 
 /**
- * The sequential steps a case runs after its parallel reviews, in order: the approval levels it
- * uses, then Operation (skipped for a foreign vendor). SAP confirmation follows the last one.
+ * The sequential steps a case runs after its parallel reviews, in order: Operation (skipped for a
+ * foreign vendor). SAP confirmation follows the last one.
  */
-export function stageSequence(
-  levels: readonly ApprovalLevel[],
-  foreign = false,
-): SequentialStage[] {
-  return [...normaliseApprovalLevels(levels), ...(foreign ? [] : [OPERATION_STAGE])];
+export function stageSequence(foreign = false): SequentialStage[] {
+  return foreign ? [] : [OPERATION_STAGE];
 }
 
 /**
  * Where a case goes once the step it is on is approved: the next step in its sequence, or SAP
  * confirmation. `after` is the step just approved (omit it when the parallel reviews just finished).
  */
-export function nextAfterApproval(
+export function nextSequentialStage(
   sequence: readonly SequentialStage[],
   after?: SequentialStage,
 ): SequentialStage | typeof SAP_STAGE {
@@ -76,10 +82,9 @@ export const SAP_STAGE = 'sap';
 /** High-level case phases held on `case.stage`. */
 export const CASE_PHASES = [
   'draft',
+  'evaluation',
+  'scm',
   'review',
-  'l1',
-  'l2',
-  'l3',
   'operation',
   'sap',
   'approved',
@@ -91,28 +96,26 @@ export type CasePhase = (typeof CASE_PHASES)[number];
 export const STAGE_STATUSES = ['pending', 'approved', 'rejected', 'sent_back'] as const;
 export type StageStatus = (typeof STAGE_STATUSES)[number];
 
-/** The role that owns each review stage / approval level (role key === stage key here). */
-export const STAGE_ROLE: Record<ReviewStage | ApprovalLevel, string> = {
+/** The role that owns each review stage / gate (role key === stage key here). */
+export const STAGE_ROLE: Record<ReviewStage | GateStage, string> = {
+  evaluation: 'evaluation',
+  scm: 'scm',
   infosec: 'infosec',
   fcu: 'fcu',
   operation: 'operation',
   legal: 'legal',
-  l1: 'l1',
-  l2: 'l2',
-  l3: 'l3',
 };
 
 /** Human labels for stages/phases shown in the UI. */
 export const STAGE_LABELS: Record<string, string> = {
   draft: 'Draft',
   review: 'In review',
+  evaluation: 'Evaluation Card',
+  scm: 'SCM Approval and Feedback',
   infosec: 'InfoSec',
   fcu: 'FCU',
   operation: 'Operation',
   legal: 'Legal',
-  l1: 'L1 approval',
-  l2: 'L2 approval',
-  l3: 'L3 approval',
   sap: 'SAP confirmation',
   approved: 'Approved',
   rejected: 'Rejected',

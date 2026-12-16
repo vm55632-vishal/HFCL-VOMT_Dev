@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './icons';
 
 export interface StageRow {
@@ -15,14 +15,14 @@ export interface StageRow {
 }
 
 const LABELS: Record<string, string> = {
+  evaluation: 'Evaluation Card',
+  scm: 'SCM Approval',
   infosec: 'InfoSec',
   fcu: 'FCU',
-  operation: 'Operations',
+  operation: 'Operation',
   legal: 'Legal',
 };
-
-/** A sequential step's name: "L1 approval", or "Operation". */
-const stepLabel = (s: string) => (s === 'operation' ? 'Operation' : `${s.toUpperCase()} approval`);
+const stepLabel = (s: string) => LABELS[s] ?? s;
 
 function tone(status: string): 'ok' | 'pending' | 'danger' | 'warn' {
   if (status === 'approved') return 'ok';
@@ -54,6 +54,8 @@ function fmt(dt: string | null | undefined): string | null {
   });
 }
 const STAGE_ICONS: Record<string, string> = {
+  evaluation: 'list',
+  scm: 'comment',
   infosec: 'lock',
   fcu: 'shield',
   legal: 'scales',
@@ -65,7 +67,7 @@ const joinNames = (names: string[]) =>
 
 /** One line on where a review stands. */
 function reviewText(stage: string, row: StageRow | null | undefined): string {
-  const team = LABELS[stage] ?? stepLabel(stage);
+  const team = stepLabel(stage);
   switch (row?.status) {
     case 'approved':
       return row.actionedByName ? `Approved by ${row.actionedByName}` : `Approved by ${team}`;
@@ -78,6 +80,7 @@ function reviewText(stage: string, row: StageRow | null | undefined): string {
         ? 'A corrected draft agreement is required'
         : 'Draft agreement is required';
     default:
+      if (stage === 'scm') return 'Awaiting the SCM approver';
       return `Review is in progress by ${team} team`;
   }
 }
@@ -88,21 +91,28 @@ export default function ParallelReview({
   caseStage,
   onConfirmSap,
   canConfirmSap = false,
-  approvalLevels = [],
+  sequentialStages = [],
+  gates = [],
 }: {
   stages: Record<string, StageRow | null>;
   reviewStages: string[];
   caseStage: string;
-  /** The steps the case runs one after another after its reviews: approval levels, Operation. */
-  approvalLevels?: string[];
+  /** The steps the case runs one after another after its reviews (Operation). */
+  sequentialStages?: string[];
   onConfirmSap?: () => void;
   canConfirmSap?: boolean;
+  /** A collection agency passes these first (Evaluation Card, then SCM); then the reviews open. */
+  gates?: string[];
 }) {
-  const active = reviewStages.filter((s) => LABELS[s]);
+  const active = reviewStages.filter((s) => LABELS[s] && !gates.includes(s));
+  const atGate = gates.find((g) => stages[g]?.status !== 'approved');
+  const closed = ['rejected', 'cancelled'].includes(caseStage);
   const done = active.filter((s) => stages[s]?.status === 'approved').length;
   const total = active.length;
   const allDone = total > 0 && done === total;
-  const anyRejected = [...active, ...approvalLevels].some((s) => stages[s]?.status === 'rejected');
+  const anyRejected = [...gates, ...active, ...sequentialStages].some(
+    (s) => stages[s]?.status === 'rejected',
+  );
 
   const sapStatus =
     caseStage === 'approved'
@@ -132,13 +142,13 @@ export default function ParallelReview({
         : sapStatus === 'cancelled'
           ? 'This case was cancelled, so no further reviews or confirmation are needed.'
           : sapStatus === 'ready'
-            ? approvalLevels.length
+            ? sequentialStages.length
               ? 'All reviews and steps are completed. Confirm with SAP to proceed further.'
               : 'All parallel reviews are completed. Confirm with SAP to proceed further.'
             : anyRejected
               ? 'A review was rejected — SAP confirmation will not proceed.'
               : `Will be unlocked after ${
-                  approvalLevels.length ? stepLabel(approvalLevels.at(-1)!) : 'every review'
+                  sequentialStages.length ? stepLabel(sequentialStages.at(-1)!) : 'every review'
                 } is completed`;
 
   const names = active.map((s) => LABELS[s] ?? s);
@@ -158,32 +168,58 @@ export default function ParallelReview({
       </div>
 
       {/* More than five cards don't fit in one row: the later steps get a row of their own. */}
-      <div className={`rwf__flow${total + approvalLevels.length > 4 ? ' rwf__flow--rows' : ''}`}>
+      <div
+        className={`rwf__flow${
+          total + sequentialStages.length + gates.length > 4 ? ' rwf__flow--rows' : ''
+        }`}
+      >
+        {gates.map((g, i) => (
+          <Fragment key={g}>
+            <div className="rwf__next rwf__first">
+              <ReviewCard
+                stage={g}
+                row={stages[g]}
+                waitingFor={
+                  gates.indexOf(atGate ?? '') < i && atGate
+                    ? closed
+                      ? 'closed'
+                      : LABELS[gates[i - 1]!]
+                    : undefined
+                }
+              />
+            </div>
+            <span className="rwf__arrow" aria-hidden="true">
+              <Icon name="arrow" size={20} />
+            </span>
+          </Fragment>
+        ))}
         <div
           className={`rwf__parallel${total > 1 ? ' rwf__parallel--many' : ''}`}
           style={{ '--n': Math.max(1, total) } as CSSProperties}
         >
           {active.map((s) => (
-            <ReviewCard key={s} stage={s} row={stages[s]} />
+            <ReviewCard
+              key={s}
+              stage={s}
+              row={stages[s]}
+              waitingFor={atGate && (closed ? 'closed' : (LABELS[gates.at(-1)!] ?? ''))}
+            />
           ))}
         </div>
 
-        {approvalLevels.map((l, i) => {
+        {sequentialStages.map((l, i) => {
           const row = stages[l];
           const raw = row?.status ?? 'waiting';
           // A step is "current" only while the case is on it; the later ones just wait.
           const st = raw === 'pending' && caseStage !== l ? 'waiting' : raw;
-          const before = i === 0 ? joinNames(names) : stepLabel(approvalLevels[i - 1]!);
+          const before = i === 0 ? joinNames(names) : stepLabel(sequentialStages[i - 1]!);
           const when = st === 'waiting' ? null : fmt(row?.completedAt ?? row?.enteredAt);
           const t = st === 'waiting' ? 'waiting' : tone(st);
           return (
             <Step key={l}>
               <div className={`rwf__card rwf__card--${t}`}>
                 <div className="rwf__cardhead">
-                  <span
-                    className={`rwf__icon${l === 'operation' ? '' : ' rwf__icon--level'}`}
-                    aria-hidden="true"
-                  >
+                  <span className="rwf__icon" aria-hidden="true">
                     <Icon name={STAGE_ICONS[l] ?? 'check'} size={22} />
                   </span>
                   <div>
@@ -199,7 +235,7 @@ export default function ParallelReview({
                       ? 'Not started'
                       : `Will start after ${before}${i === 0 ? ' review' : ''}`
                     : st === 'pending'
-                      ? `With ${l === 'operation' ? 'the Operation team' : 'the approver'}`
+                      ? `With the ${stepLabel(l)} team`
                       : reviewText(l, row)}
                 </p>
                 {when && (
@@ -252,10 +288,21 @@ function Step({ children }: { children: ReactNode }) {
 }
 
 /** One parallel review; the arrow button opens who, when and any comment. */
-function ReviewCard({ stage, row }: { stage: string; row: StageRow | null | undefined }) {
-  const [open, setOpen] = useState(false);
+function ReviewCard({
+  stage,
+  row,
+  waitingFor,
+}: {
+  stage: string;
+  row: StageRow | null | undefined;
+  /** Not open yet: the step it waits for, or `closed` when the case ended before it. */
+  waitingFor?: string;
+}) {
+  // SCM's feedback is meant to be read, so its card starts open once there is some.
+  const [open, setOpen] = useState(stage === 'scm' && !!row?.remark);
+  const waiting = waitingFor !== undefined;
   const st = row?.status ?? 'pending';
-  const t = tone(st);
+  const t = waiting ? 'waiting' : tone(st);
   const since = fmt(row?.enteredAt);
   const completed = fmt(row?.completedAt);
   const label = LABELS[stage] ?? stage;
@@ -267,10 +314,12 @@ function ReviewCard({ stage, row }: { stage: string; row: StageRow | null | unde
         </span>
         <div>
           <h3>{label}</h3>
-          <span className={`pill pill--${t === 'pending' ? 'draft' : t}`}>
-            {st === 'awaiting_draft' && row?.decision === 'correction'
-              ? 'Correction requested'
-              : statusLabel(st)}
+          <span className={`pill pill--${t === 'pending' || t === 'waiting' ? 'draft' : t}`}>
+            {waiting
+              ? 'Waiting'
+              : st === 'awaiting_draft' && row?.decision === 'correction'
+                ? 'Correction requested'
+                : statusLabel(st)}
           </span>
         </div>
         <button
@@ -283,7 +332,13 @@ function ReviewCard({ stage, row }: { stage: string; row: StageRow | null | unde
           <Icon name="chevron" size={17} />
         </button>
       </div>
-      <p className="rwf__text">{reviewText(stage, row)}</p>
+      <p className="rwf__text">
+        {waitingFor === 'closed'
+          ? 'Not started'
+          : waiting
+            ? `Will start after ${waitingFor}`
+            : reviewText(stage, row)}
+      </p>
       {open && (
         <dl className="rwf__detail">
           <dt>Reviewer</dt>

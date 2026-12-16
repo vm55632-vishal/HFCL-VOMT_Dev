@@ -5,7 +5,7 @@
   "description": "Enterprise Vendor Onboarding Platform — security-first, cloud-agnostic, on-prem first.",
   "packageManager": "pnpm@9.12.3",
   "engines": {
-    "node": ">=20 <23"
+    "node": ">=22 <25"
   },
   "scripts": {
     "build": "turbo run build",

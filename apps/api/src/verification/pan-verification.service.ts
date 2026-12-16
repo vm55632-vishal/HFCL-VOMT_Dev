@@ -8,17 +8,12 @@ import { VerificationCacheService } from './verification-cache.service';
 /** Key for the EY Nexus PAN token row in the integration_token table. */
 export const EY_PAN_PROVIDER = 'ey-nexus-pan';
 
+/** What is shown about a verified PAN. The name and date are the ones the user entered. */
 export interface PanDetails {
   name?: string;
-  fatherName?: string;
-  category?: string;
-  panStatus?: string;
-  aadhaarLinked?: boolean;
-  /** Human-readable Aadhaar-seeding status, always set so the UI can show "Linked"/"Not linked". */
-  aadhaarStatus?: string;
-  maskedAadhaar?: string;
   dob?: string;
-  gender?: string;
+  panStatus?: string;
+  aadhaarStatus?: string;
 }
 
 export interface GstinEntry {
@@ -122,28 +117,17 @@ export interface MsmeVerificationResult {
   cached?: boolean;
 }
 
-export interface PanVerificationResult {
-  pan: string;
-  verified: boolean;
-  name?: string;
-  status?: string;
-  fields?: PanDetails;
-  gstins?: GstinEntry[];
-  message?: string;
-  /** True when served from the same-day cache instead of a fresh provider call. */
-  cached?: boolean;
-}
-
 /**
- * Real PAN verification adapter for the EY Nexus CVR-API.
+ * GST, bank and MSME lookups through the EY Nexus CVR-API. (The PAN itself is verified by IDfy; see
+ * pan-check.service.ts.)
  *
  *   1. POST {base}/api/eic/v1/eic/signin           -> auth token (cached until expiry)
  *   2. POST {base}/api/eic/v1/central-verification/getCentralService
  *          header x-access-token: <token>
- *          body   {"serviceTypeId": "<id>", "IDNumber": "<PAN>"}
+ *          body   {"serviceTypeId": "<id>", "IDNumber": "<PAN / GSTIN / account>"}
  *
  * Credentials come only from config (env/SecretsProvider) — never hardcoded or sent to the browser.
- * All calls are server-side; the web app only ever calls our own /verification/pan endpoint.
+ * All calls are server-side; the web app only ever calls our own /verification endpoints.
  */
 @Injectable()
 export class PanVerificationService {
@@ -187,70 +171,21 @@ export class PanVerificationService {
     return null;
   }
 
-  async verify(panInput: string, scope?: string): Promise<PanVerificationResult> {
-    const result = validatePan(panInput);
-    if (!result.valid || !result.pan) {
-      return { pan: panInput, verified: false, message: result.errors[0] ?? 'Invalid PAN.' };
-    }
-    const pan = result.pan;
-    if (!this.enabled) {
-      return { pan, verified: false, message: 'PAN verification is not configured.' };
-    }
-
-    // Same-day cache: an unchanged PAN in this scope is looked up once per day.
-    if (scope) {
-      const hit = await this.cache.get<PanVerificationResult>(scope, 'pan', pan);
-      // Only reuse a real result: an earlier empty "verified" answer must be looked up again.
-      if (hit?.verified && hit.name) return { ...hit, cached: true };
-    }
-
-    const token = await this.getToken();
-    if (!token) {
-      return {
-        pan,
-        verified: false,
-        message: 'PAN verification token is missing or expired. Store a fresh token.',
-      };
-    }
-
-    const { serviceTypeId, gstServiceTypeId } = this.config.panVerify;
-
-    // 1) PAN details (serviceTypeId 66).
-    const panCall = await this.callService(token, serviceTypeId, pan);
-    if (panCall.error) return { pan, verified: false, message: panCall.error };
-    const record = extractPanRecord(panCall.payload);
-    if (!record) {
-      return {
-        pan,
-        verified: false,
-        message: extractMessage(panCall.payload) ?? 'No PAN record found.',
-      };
-    }
-    const fields = mapPanFields(record);
-    // A record with no holder name is not a verification (it is usually an error object in disguise).
-    if (!fields.name) {
-      return { pan, verified: false, message: 'No PAN record found.' };
-    }
-
-    // 2) GSTINs linked to the PAN (serviceTypeId 12) — best-effort; never blocks PAN verification.
-    let gstins: GstinEntry[] | undefined;
+  /**
+   * GSTINs registered on a PAN (EY serviceTypeId 12). Best effort: undefined when the lookup is off
+   * or fails, so it never holds up the PAN verification itself.
+   */
+  async gstinsForPan(pan: string): Promise<GstinEntry[] | undefined> {
+    if (!this.enabled) return undefined;
     try {
-      const gstCall = await this.callService(token, gstServiceTypeId, pan);
-      if (!gstCall.error) gstins = extractGstList(gstCall.payload);
+      const token = await this.getToken();
+      if (!token) return undefined;
+      const call = await this.callService(token, this.config.panVerify.gstServiceTypeId, pan);
+      return call.error ? undefined : extractGstList(call.payload);
     } catch (err) {
       this.logger.debug(`GST-by-PAN lookup failed: ${(err as Error).message}`);
+      return undefined;
     }
-
-    const out: PanVerificationResult = {
-      pan,
-      verified: true,
-      name: fields.name,
-      status: fields.panStatus,
-      fields,
-      gstins,
-    };
-    if (scope) await this.cache.set(scope, 'pan', pan, out);
-    return out;
   }
 
   /** Fetch the full profile for one GSTIN (EY serviceTypeId 30). */
@@ -511,46 +446,6 @@ async function safeJson(res: Response): Promise<unknown> {
 }
 
 /**
- * Locate the PAN record in the provider payload. Observed shape:
- *   { body: { statusCode, statusMsg, data: { message: [ { pan_number, full_name, ... } ] } } }
- * Falls back across a couple of nesting variants and returns the first record object.
- */
-function extractPanRecord(payload: unknown): Record<string, unknown> | null {
-  const asObj = (v: unknown): Record<string, unknown> | undefined =>
-    v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
-
-  // Search for a `message` (or `data`) array of records anywhere in the tree.
-  const find = (node: unknown, depth = 0): Record<string, unknown> | null => {
-    if (depth > 6 || !node || typeof node !== 'object') return null;
-    const o = node as Record<string, unknown>;
-    for (const key of ['message', 'records', 'data']) {
-      const v = o[key];
-      if (Array.isArray(v) && v.length && asObj(v[0])) return asObj(v[0])!;
-    }
-    for (const v of Object.values(o)) {
-      const found = find(v, depth + 1);
-      if (found) return found;
-    }
-    return null;
-  };
-
-  // If the record itself has pan fields at some object level, accept it directly.
-  const direct = (node: unknown, depth = 0): Record<string, unknown> | null => {
-    const o = asObj(node);
-    if (!o) return null;
-    if ('pan_number' in o || 'full_name' in o || 'pan' in o) return o;
-    if (depth > 6) return null;
-    for (const v of Object.values(o)) {
-      const found = direct(v, depth + 1);
-      if (found) return found;
-    }
-    return null;
-  };
-
-  return find(payload) ?? direct(payload);
-}
-
-/**
  * Extract the GSTIN list from the PAN-to-GST payload. Observed shape:
  *   { response: { body: { data: [ { gstin, authStatus, Gstineinvoicestatus } ] } } }
  * Deep-search for the first array whose elements carry a `gstin`.
@@ -692,56 +587,6 @@ export function matchHolderName(holder: string, names: BankNameCandidates): Bank
   }
   best.matched = best.score >= BANK_NAME_MATCH_THRESHOLD;
   return best;
-}
-
-/** Map a provider PAN record to our normalized fields. */
-function mapPanFields(r: Record<string, unknown>): PanDetails {
-  const aadhaar = resolveAadhaarSeeding(r);
-  return {
-    name: str(r.full_name) ?? str(r.name) ?? str(r.pan_holder_name),
-    fatherName: str(r.father_name) ?? str(r.fathers_name) ?? str(r.father),
-    category: str(r.category) ?? str(r.pan_type),
-    panStatus: str(r.status) ?? str(r.pan_status),
-    aadhaarLinked: aadhaar.linked,
-    aadhaarStatus: aadhaar.status,
-    maskedAadhaar: str(r.masked_aadhaar) ?? str(r.aadhaar),
-    dob: str(r.dob),
-    gender: str(r.gender),
-  };
-}
-
-/**
- * Resolve PAN–Aadhaar seeding into a boolean (when known) plus an always-present label.
- * Providers report this as a boolean or as strings like "Y"/"N"/"Linked"/"Not Linked".
- */
-function resolveAadhaarSeeding(r: Record<string, unknown>): {
-  linked?: boolean;
-  status: string;
-} {
-  if (typeof r.aadhaar_linked === 'boolean') {
-    return { linked: r.aadhaar_linked, status: r.aadhaar_linked ? 'Linked' : 'Not linked' };
-  }
-  const raw =
-    str(r.aadhaar_seeding_status) ??
-    str(r.aadhaarSeedingStatus) ??
-    str(r.seeding_status) ??
-    str(r.aadhaar_status) ??
-    str(r.aadhaarStatus) ??
-    str(r.aadhaar_link_status);
-  if (raw) {
-    const v = raw.toLowerCase();
-    const notLinked =
-      /^(n|no|false)$/.test(v) ||
-      v.includes('not linked') ||
-      v.includes('not-linked') ||
-      v.includes('not seeded');
-    if (notLinked) return { linked: false, status: 'Not linked' };
-    if (/^(y|yes|true|linked|seeded)$/.test(v) || v.includes('linked') || v.includes('seeded')) {
-      return { linked: true, status: 'Linked' };
-    }
-    return { status: raw };
-  }
-  return { status: 'Not available' };
 }
 
 /**

@@ -11,25 +11,31 @@
  */
 
 /** Models with their own `entityId` column. */
-export const ENTITY_MODELS = new Set(['Case', 'TeamStructureMaster', 'TeamDirectory', 'FcuAgency']);
+export const ENTITY_MODELS = new Set([
+  'Case',
+  'TeamStructureMaster',
+  'TeamDirectory',
+  'FcuAgency',
+  'PanVerification',
+]);
 
 /** Models that belong to a case through a `case` relation. */
 export const CASE_OWNED_MODELS = new Set([
   'CaseActivity',
+  'CaseAgencyReference',
   'CaseAgreement',
   'CaseChecklistItem',
   'CaseComment',
   'CaseDraft',
+  'CaseEvaluation',
   'CaseFcu',
   'CaseGeneral',
   'CaseInfosec',
   'CaseKycCheck',
-  'CaseL1',
-  'CaseL2',
-  'CaseL3',
   'CaseLegal',
   'CaseOperation',
   'CaseSap',
+  'CaseScm',
   'CaseTeamStructure',
   'CaseVerification',
   'CaseVerificationResponse',

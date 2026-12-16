@@ -18,6 +18,8 @@ export interface TeamInfo {
   proposer?: ProposerOption;
   /** True when the case is being raised on someone else's behalf. */
   onBehalf?: boolean;
+  /** The team as recorded on a submitted case (read-only views). */
+  recorded?: boolean;
   team: Record<string, string | null>;
   /** Everyone who can be chosen for each role, keyed by role. */
   directory: Record<string, TeamPerson[]>;
@@ -100,16 +102,20 @@ export function TeamStructureEditor({
       <div className={`tsl__banner${info.configured ? '' : ' tsl__banner--warn'}`} role="status">
         <div>
           <strong>
-            {info.configured
-              ? 'Loaded from the team structure master'
-              : 'No team structure is set up for you yet'}
+            {info.recorded
+              ? 'Team structure recorded on this request'
+              : info.configured
+                ? 'Loaded from the team structure master'
+                : 'No team structure is set up for you yet'}
           </strong>
           <span>
-            {info.configured
-              ? info.onBehalf
-                ? `Loaded for ${base.proposerName ?? ''} (${base.proposerEmail ?? ''}). You are raising this case on their behalf.`
-                : `Matched to your login, ${base.proposerEmail ?? ''}. Choose a different email on any line to change it for this case.`
-              : 'Choose the email for each role below, and ask an administrator to add this proposer to the master.'}
+            {info.recorded
+              ? `Proposer: ${base.proposerName ?? ''} (${base.proposerEmail ?? ''}).`
+              : info.configured
+                ? info.onBehalf
+                  ? `Loaded for ${base.proposerName ?? ''} (${base.proposerEmail ?? ''}). You are raising this case on their behalf.`
+                  : `Matched to your login, ${base.proposerEmail ?? ''}. Choose a different email on any line to change it for this case.`
+                : 'Choose the email for each role below, and ask an administrator to add this proposer to the master.'}
           </span>
         </div>
         {changedCount > 0 && (

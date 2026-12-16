@@ -37,7 +37,7 @@ docs/runbooks       operational runbooks
 
 ## Commands
 
-Tooling: Node 20–22, pnpm via Corepack. Docker for the local stack.
+Tooling: Node 24 (22 also works), pnpm via Corepack. Docker for the local stack.
 
 ```bash
 corepack enable pnpm        # one-time: makes pnpm available (ships with Node)
@@ -142,9 +142,55 @@ Build on the existing stack for now. AWS-specific controls (WAF, EKS, CloudTrail
   workflow cards, also on reviewer screens). Styles in `app/theme-case.css`. `GET /cases/:id` returns
   `proposerName` and `actorName` on each activity.
 
+- **Agency details + dropdown master (Vendor Collection):** the questionnaire asks a
+  `vendor_collection` case for agency details (loan product, buckets, products as multi-selects;
+  related to Hero group (required), appointed for, additional/replacement, free-text reason,
+  targets, locations, other business). Columns `case_general.agency_*` (`sql/0020`). Dropdown
+  options live in `dropdown_option` (lists named in `packages/shared/src/agency.ts`), managed at
+  `/admin/dropdowns` (`settings:manage`, audited). Values are never renamed or deleted: retire an
+  option by deactivating it. A second card, "Infrastructure of agency" (`sql/0021`), records
+  manpower (managers, telecallers, collectors, back office), computers, telephone lines, fax and
+  vehicles as whole numbers, plus whether the agency can invest further in our systems. A third card, "DCA analysis" (`sql/0022`),
+  records the visit findings: person met, staying since, rented / self-owned, permanent address,
+  and the DCA's organisation structure and collection process. A fourth card, "Product-wise DCA's
+  performance and deficiency indicators" (`sql/0023`), is a grid of whole-number percentages:
+  efficiency, settlement and turnover rates by bucket 1-2, 3-6, 6-12 and 12+. After Agency details, a
+  required grid "Reference given by agency", in its own case-owned table `case_agency_reference` (`sql/0024`):
+  at least one row of name, occupation, company name, phone no. and feedback, all filled. Its
+  trail keys are `ar.<n>.<field>`. Trade references are titled "Agency References" for these cases. The server checks every value against the master
+  (`DropdownsService.assertAgency`); a resubmitted case may keep a retired value.
+
+- **Evaluation Card (Vendor Collection only):** on submit a `vendor_collection` case goes only to
+  Evaluation Card (`case.stage = 'evaluation'`, table `case_evaluation`, `sql/0025`; role
+  `evaluation`, per company). The approver opens `/cases/new?id=…&view=evaluation`, the read-only
+  Review & submit view, and either approves (the case goes to SCM) or sends it back with a
+  required remark (no reject). On resubmit it returns to Evaluation Card. `categoryHasEvaluation`
+  in `packages/shared/src/stages.ts`. Demo login: `node apps/api/scripts/create-evaluator.cjs`
+  (`evaluation@vop.local`). Proof: `corepack pnpm --filter @vop/api check:evaluation`.
+
+- **SCM Approval and Feedback (Vendor Collection only):** runs after Evaluation Card approves and
+  before the parallel reviews (`case.stage = 'scm'`, table `case_scm`, `sql/0027`; role `scm`, per
+  company). Same read-only view (`view=scm`). Approve (the parallel reviews open) or reject (the case
+  closes); both need a remark, and there is no send-back. Both gates share `gateDecision` in
+  `cases.service.ts` and `GATE_STAGES` in `stages.ts`; the case response lists them in `gateStages`.
+  Reopening a case closed at a gate returns it to that gate. Cases Evaluation Card approved before
+  SCM existed have no `case_scm` row and skip it. Demo login: `node apps/api/scripts/create-scm.cjs`
+  (`scm@vop.local`). Proof: `check:evaluation` covers both gates.
+
+- **PAN verification (IDfy, async):** the PAN is verified together with the holder's name and date
+  of birth / incorporation, only on the Verify PAN button. `POST /verification/pan` starts the check
+  and `GET /verification/pan/:id` is polled for the result (`verification/pan-check.service.ts`,
+  `idfy-pan.client.ts`; env `VOP_IDFY_*`). Each request is a row in `pan_verification` (`sql/0026`):
+  encrypted inputs and response, times, status. Statuses: Not Initiated, In Progress, Verified,
+  Partially Matched, Failed. Only Verified unlocks the form, and `PATCH /cases/:id` refuses a case
+  whose PAN, name and date were not verified together. A partial unique index blocks a second
+  request while one is running. EY Nexus now serves only GST, bank, MSME and GSTINs-by-PAN.
+  _TODO:_ IDfy's result field names are unconfirmed (`parsePanTask`); an unknown reply is "Failed".
+  Proof: `corepack pnpm --filter @vop/api check:pan` (fake IDfy server).
+
 - **Operation runs before SAP, not in parallel:** the parallel reviews are InfoSec (if flagged), FCU
   and Legal. Then the case runs its sequential steps (`stageSequence` in
-  `packages/shared/src/stages.ts`): the approval levels, then Operation (`case.stage = 'operation'`),
+  `packages/shared/src/stages.ts`): Operation (`case.stage = 'operation'`),
   then SAP. Foreign vendors skip FCU and Operation.
 
 - **Draft agreement (manual signature):** when the proposer picks a manually signed agreement, the
@@ -168,15 +214,6 @@ Build on the existing stack for now. AWS-specific controls (WAF, EKS, CloudTrail
   - **Mock markers:** a vendor name containing "expire" makes the link expire after a minute, and
     "decline" makes the vendor decline.
   - **UI:** `AgreementExecution`. Proof: `corepack pnpm --filter @vop/api check:agreement`.
-- **Approval levels L1 → L2 → L3:** optional sequential approvals between the parallel reviews and
-  SAP (`packages/shared/src/stages.ts` — `APPROVAL_LEVELS`, `nextAfterApproval`). Each vendor
-  category picks its levels (`vendor_category.approval_levels`, switched on the categories admin;
-  none by default); a case copies them on submit (`case.approval_levels`) and `case.stage` holds the
-  current level. Tables `case_l1/l2/l3` (`sql/0004`), roles `l1`/`l2`/`l3` (per company), queues
-  `/stages/l1..l3`, same decision endpoint as the reviews. Send-back returns to that level on
-  resubmit; reopen resumes at a rejected level. Demo logins: `node apps/api/scripts/create-approvers.cjs`
-  (`l1@`/`l2@`/`l3@vop.local`). Proof: `corepack pnpm --filter @vop/api check:levels`.
-
 - **FCU vendors (agencies):** FCU's "Overall findings" records the process owner (signed-in FCU
   user), initiation date and who conducts the address checks: in-house (each "Yes" needs a proof,
   doc types `fcu_residential_proof` / `fcu_office_proof`) or an FCU vendor agency. Handing off

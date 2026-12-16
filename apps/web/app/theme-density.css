@@ -357,3 +357,488 @@ body {
     display: none;
   }
 }
+
+/* ==========================================================================
+   COMPACT FORMS, app-wide: the vendor form, reviewer forms (FCU, Legal, SAP),
+   the FCU agency page and the admin screens all use these building blocks.
+   ========================================================================== */
+input:not([type='radio']):not([type='checkbox']):not([type='range']),
+select {
+  padding: 7px 10px;
+}
+textarea {
+  min-height: 64px;
+  padding: 7px 10px;
+}
+.card {
+  margin-bottom: 12px;
+  padding: 14px 18px;
+}
+.card > h2 {
+  margin-bottom: 10px;
+  font-size: 1rem;
+}
+.card__head h2 {
+  font-size: 1rem;
+}
+.card__head {
+  margin-bottom: 8px;
+}
+.grid2 {
+  gap: 10px 16px;
+}
+.grid2 label,
+.field {
+  gap: 4px;
+}
+.field {
+  margin-bottom: 10px;
+}
+/* Yes / No questions: one tight line each. */
+.qrow {
+  gap: 12px;
+  padding: 7px 0;
+}
+.qrow__label {
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+.qrow__opts {
+  gap: 14px;
+}
+.radio {
+  font-size: 0.86rem;
+}
+.radio input {
+  width: 15px;
+  height: 15px;
+}
+/* Question tiles on the reviewer screens. */
+.fcu-q {
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 10px 14px;
+}
+.seg {
+  padding: 2px;
+}
+.dz,
+.cf-drop {
+  padding: 16px 14px;
+}
+.vdm__card {
+  padding: 12px 16px 4px;
+}
+.vdm__cardtitle {
+  margin-bottom: 10px;
+}
+.vdm__grid {
+  gap: 12px 20px;
+  padding-bottom: 10px;
+}
+.own-q .own-q__opt {
+  padding: 6px 14px;
+}
+.noGst {
+  padding: 10px 12px 12px;
+}
+.adm-section {
+  margin-bottom: 18px;
+}
+.lgr-note,
+.lgr-actions {
+  margin-top: 10px;
+}
+.lgr-note .rv-text {
+  min-height: 72px;
+}
+.dk-step-head {
+  margin-bottom: 8px;
+}
+.req__actions {
+  gap: 8px;
+}
+
+/* The step journey on top of the vendor form: slimmer than the case page's. */
+.fsteps {
+  margin-bottom: 12px;
+  padding-top: 10px;
+}
+.fsteps .csteps__item {
+  padding-bottom: 8px;
+  font-size: 0.86rem;
+  line-height: 1.3;
+}
+.fsteps .csteps__dot {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 5px;
+}
+.fsteps .csteps__item + .csteps__item::before {
+  top: 12px;
+  right: calc(50% + 13px);
+  width: calc(100% - 26px);
+}
+.fsteps .csteps__state {
+  font-size: 0.8rem;
+}
+
+/* Multi-select dropdown (e.g. Loan product, Bucket(s) in Agency details). */
+.msel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.msel__label {
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+.msel__btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid #d1d5db;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--heading);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.msel__btn:focus-visible,
+.msel__btn.is-open {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.msel__btn:disabled {
+  cursor: default;
+  background: var(--elevated);
+}
+.msel__btn > svg {
+  flex: none;
+  color: var(--muted);
+}
+.msel__placeholder {
+  color: var(--faint);
+}
+.msel__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.msel__chip {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--brand-tint-deep);
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.msel__list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  display: grid;
+  max-height: 260px;
+  margin-top: 4px;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+}
+.msel .msel__opt {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.msel__opt:hover {
+  background: var(--brand-tint);
+}
+.msel__opt input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+.msel__clear {
+  justify-self: end;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.msel__empty {
+  margin: 4px 8px;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+/* Review step: buttons are hidden there, but this one shows the choices, so it stays. */
+fieldset.formstep:disabled .msel .msel__btn {
+  display: flex !important;
+}
+fieldset.formstep:disabled .msel__btn > svg {
+  display: none;
+}
+
+/* A grid whose boxes line up in every row, even when one question wraps to two lines: each question
+   sits right above its box, and every box has the same height. */
+.grid2--even > * {
+  justify-content: flex-end;
+}
+.grid2--even input:not([type='radio']):not([type='checkbox']),
+.grid2--even select,
+.grid2--even .msel__btn,
+.grid2--even .pick__opts {
+  box-sizing: border-box;
+  min-height: 40px;
+}
+
+/* One-of-two choice that takes the place of a box in the grid. */
+.pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.pick__label {
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+.pick__opts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.grid2 .pick .pick__opt {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid #d1d5db;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--heading);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.grid2 .pick .pick__opt:hover {
+  border-color: var(--accent);
+}
+.grid2 .pick .pick__opt.is-on {
+  border-color: var(--accent);
+  background: var(--brand-tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+.pick__opt input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+fieldset.formstep:disabled .pick .pick__opt {
+  border-color: var(--border-soft);
+  cursor: default;
+}
+fieldset.formstep:disabled .pick__opt:not(.is-on) {
+  opacity: 0.55;
+}
+
+/* Section headings with an icon; the icon fills in while the user works in that section. */
+.caseform .card > h2.sec-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.sec-title__icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--brand-tint-deep);
+  color: var(--accent);
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.card:focus-within > .sec-title .sec-title__icon {
+  background: var(--accent);
+  color: var(--brand-on-primary);
+}
+.caseform .card {
+  transition: border-color 0.15s;
+}
+.caseform .card:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+@media (prefers-reduced-motion: reduce) {
+  .sec-title__icon,
+  .caseform .card,
+  .grid2 .pick .pick__opt {
+    transition: none;
+  }
+}
+.dd-add {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.dd-add label {
+  flex: 1;
+  max-width: 360px;
+}
+.dd-pick select {
+  min-width: 260px;
+}
+
+/* Infrastructure of agency: lettered groups of whole-number counts. */
+.infra-grp {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 8px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.infra-grp:first-of-type {
+  border-top: 0;
+}
+.infra-grp > legend {
+  float: left;
+  padding: 0;
+  font-weight: 600;
+  color: var(--heading);
+}
+.infra-grp__fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 140px));
+  gap: 10px;
+}
+.infra-grp__fields input {
+  width: 100%;
+}
+.infra-grp--wide {
+  grid-template-columns: 1fr;
+  font-weight: 600;
+}
+.infra-grp--wide input {
+  font-weight: 400;
+}
+@media (max-width: 760px) {
+  .infra-grp {
+    grid-template-columns: 1fr;
+  }
+  .infra-grp__fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Product-wise DCA performance: indicators (rows) by bucket (columns), percentages. */
+.perf-grid {
+  width: 100%;
+  border-collapse: collapse;
+}
+.perf-grid th,
+.perf-grid td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.perf-grid thead th {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.perf-grid tbody th {
+  color: var(--heading);
+  font-weight: 600;
+  min-width: 200px;
+}
+.perf-grid tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.perf-grid__cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.perf-grid__cell input {
+  width: 100%;
+  min-width: 70px;
+  max-width: 140px;
+}
+
+/* PAN check on the case form: button, status and what it means, on one line. */
+.pan-verify,
+.pan-verify__state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+/* A field with its button on the same line (GST No. + Fetch GST details) */
+.field-action {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.field-action__input {
+  flex: 1;
+  min-width: 0;
+}
+.field-action__input > input,
+.field-action__input > select {
+  width: 100%;
+}
+.field-action > .btn {
+  flex: none;
+  align-self: flex-end;
+  white-space: nowrap;
+}
+fieldset.formstep:disabled .field-action > .btn {
+  display: none;
+}
+@media (max-width: 480px) {
+  .field-action {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .field-action > .btn {
+    align-self: flex-start;
+  }
+}

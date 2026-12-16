@@ -14,13 +14,12 @@ const GROUP_ROLES: { key: string; label: string; hint: string }[] = [
 // Roles held separately in each company.
 const COMPANY_ROLES: { key: string; label: string }[] = [
   { key: 'proposer', label: 'Proposer' },
+  { key: 'evaluation', label: 'Evaluation Card Approver' },
+  { key: 'scm', label: 'SCM Approver' },
   { key: 'infosec', label: 'InfoSec' },
   { key: 'fcu', label: 'FCU (Fraud Control Unit)' },
   { key: 'operation', label: 'Operation' },
   { key: 'legal', label: 'Legal' },
-  { key: 'l1', label: 'L1 Approver' },
-  { key: 'l2', label: 'L2 Approver' },
-  { key: 'l3', label: 'L3 Approver' },
   { key: 'sap', label: 'SAP Confirmation' },
   { key: 'approver', label: 'Reviewer / Approver' },
   { key: 'procurement', label: 'Procurement' },

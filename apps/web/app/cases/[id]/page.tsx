@@ -106,8 +106,10 @@ interface CaseDetail {
   activity: Activity[];
   stages?: Record<string, StageRow | null>;
   reviewStages?: string[];
-  /** Approval levels (l1/l2/l3) the case runs after its reviews, in order. */
-  approvalLevels?: string[];
+  /** A collection agency: the gates it passes before the reviews (Evaluation Card, then SCM). */
+  gateStages?: string[];
+  /** The steps the case runs one after another after its reviews (Operation). */
+  sequentialStages?: string[];
 }
 interface StageRow {
   status: string;
@@ -253,13 +255,24 @@ export default function CaseDetail() {
   // to them) goes straight to the editable form pre-filled with what they entered.
   useEffect(() => {
     if (!c || !meId || meId !== c.createdById) return;
-    const hasSentBack = [...(c.reviewStages ?? []), ...(c.approvalLevels ?? [])].some(
-      (s) => c.stages?.[s]?.status === 'sent_back',
-    );
+    const hasSentBack = [
+      'evaluation',
+      ...(c.reviewStages ?? []),
+      ...(c.sequentialStages ?? []),
+    ].some((s) => c.stages?.[s]?.status === 'sent_back');
     if (c.stage === 'draft' || hasSentBack) {
       router.replace(`/cases/new?id=${c.id}`);
     }
   }, [c, meId, router]);
+
+  // The Evaluation Card and SCM approvers review a collection agency request on the same read-only
+  // page the proposer saw at "Review & submit", where they give their decision.
+  useEffect(() => {
+    if (!c || !['evaluation', 'scm'].includes(c.stage) || !roles.includes(c.stage)) return;
+    if (c.stages?.[c.stage]?.status === 'pending') {
+      router.replace(`/cases/new?id=${c.id}&view=${c.stage}`);
+    }
+  }, [c, roles, router]);
 
   async function act(action: string) {
     setMsg(null);
@@ -379,23 +392,20 @@ export default function CaseDetail() {
     fcu: 'FCU',
     operation: 'Operation',
     legal: 'Legal',
-    l1: 'L1 approval',
-    l2: 'L2 approval',
-    l3: 'L3 approval',
     sap: 'SAP confirmation',
   };
-  const REVIEW_ROLES = ['infosec', 'fcu', 'operation', 'legal', 'l1', 'l2', 'l3'];
-  const approvalLevels = c.approvalLevels ?? [];
-  // The one stage this viewer owns and which is awaiting them: a parallel review, or the approval
-  // level the case is currently on (levels run one after another).
-  const myStage = [...(c.reviewStages ?? []), ...approvalLevels].find(
+  const REVIEW_ROLES = ['infosec', 'fcu', 'operation', 'legal'];
+  const sequentialStages = c.sequentialStages ?? [];
+  // The one stage this viewer owns and which is awaiting them: a parallel review, or the
+  // sequential step (Operation) the case is currently on.
+  const myStage = [...(c.reviewStages ?? []), ...sequentialStages].find(
     (s) =>
       REVIEW_ROLES.includes(s) &&
       roles.includes(s) &&
       c.stages?.[s]?.status === 'pending' &&
-      (!approvalLevels.includes(s) || c.stage === s),
+      (!sequentialStages.includes(s) || c.stage === s),
   );
-  const isLevelApprover = !!myStage && approvalLevels.includes(myStage);
+  const isStepReviewer = !!myStage && sequentialStages.includes(myStage);
   const isSapReviewer = roles.includes('sap');
   const detail = c as unknown as VendorDetailsData;
   // Sole proprietorship: the trade name (unless "NA"); otherwise the legal name.
@@ -553,7 +563,7 @@ export default function CaseDetail() {
         {reviewHeader(
           <span className="pill pill--warn">
             {STAGE_LABELS[myStage]}
-            {isLevelApprover ? '' : ' review'}
+            {isStepReviewer ? '' : ' review'}
           </span>,
           <div className="rv-actions">
             <button
@@ -591,12 +601,24 @@ export default function CaseDetail() {
           {myStage === 'fcu' && <SectionNav sections={FCU_SECTIONS} />}
           {vendorCard}
 
-          {isLevelApprover && (
+          {/* Operation reads this in the review workflow below. */}
+          {!isStepReviewer && c.stages?.scm?.remark && (
+            <Card title="SCM feedback" icon="comment">
+              <Field
+                label={`Remark${c.stages.scm.actionedByName ? ` by ${c.stages.scm.actionedByName}` : ''}`}
+                value={c.stages.scm.remark}
+                wide
+              />
+            </Card>
+          )}
+
+          {isStepReviewer && (
             <ParallelReview
               stages={c.stages ?? {}}
               reviewStages={c.reviewStages ?? []}
               caseStage={c.stage}
-              approvalLevels={approvalLevels}
+              sequentialStages={sequentialStages}
+              gates={c.gateStages}
             />
           )}
 
@@ -790,7 +812,7 @@ export default function CaseDetail() {
   // SAP confirmation — final stage. Shows every parallel stage's completion, then confirms.
   if (isSapReviewer && (c.stage === 'sap' || c.stage === 'approved' || c.stage === 'rejected')) {
     const active = c.reviewStages ?? [];
-    const allDone = [...active, ...approvalLevels].every(
+    const allDone = [...active, ...sequentialStages].every(
       (s) => c.stages?.[s]?.status === 'approved',
     );
     const fcuData = c.stages?.fcu?.data;
@@ -828,7 +850,8 @@ export default function CaseDetail() {
             stages={c.stages ?? {}}
             reviewStages={active}
             caseStage={c.stage}
-            approvalLevels={approvalLevels}
+            sequentialStages={sequentialStages}
+            gates={c.gateStages}
             canConfirmSap={agreementReady}
             onConfirmSap={confirmSap}
           />
@@ -882,7 +905,7 @@ export default function CaseDetail() {
   const reviewStages = c.reviewStages ?? [];
   // Parallel review is driven by the per-stage review screens, so the sequential workflow buttons
   // are only relevant for a legacy/sequential case (not in the review/sap/draft phases).
-  const parallelPhase = ['review', 'sap', 'draft', ...approvalLevels].includes(c.stage);
+  const parallelPhase = ['review', 'sap', 'draft', ...sequentialStages].includes(c.stage);
   const actions = parallelPhase
     ? []
     : terminal
@@ -896,7 +919,7 @@ export default function CaseDetail() {
   // Agreement signed manually: Legal waits for the proposer to send the draft agreement.
   const draftAgreementDue = c.stage === 'review' && c.stages?.legal?.status === 'awaiting_draft';
   // Stages that a reviewer sent back to the proposer (they need to edit & resubmit those).
-  const sentBackStages = [...reviewStages, ...approvalLevels].filter(
+  const sentBackStages = ['evaluation', ...reviewStages, ...sequentialStages].filter(
     (s) => c.stages?.[s]?.status === 'sent_back',
   );
   const sentBack = sentBackStages.length > 0;
@@ -906,13 +929,20 @@ export default function CaseDetail() {
   const canEditDraft = isOwner && (c.stage === 'draft' || sentBack);
 
   // Where the case is waiting now, for the timeline and the facts beside the page.
+  // A collection agency waits at Evaluation Card (or for the proposer's changes it asked for), then
+  // at SCM, before the reviews open.
+  const atGate = (c.gateStages ?? []).find((g) => c.stages?.[g]?.status !== 'approved');
   const openStages = terminal
     ? []
-    : c.stage === 'review'
-      ? reviewStages.filter((s) => !['approved', 'rejected'].includes(c.stages?.[s]?.status ?? ''))
-      : approvalLevels.includes(c.stage) || c.stage === 'sap'
-        ? [c.stage]
-        : [];
+    : atGate
+      ? [atGate]
+      : c.stage === 'review'
+        ? reviewStages.filter(
+            (s) => !['approved', 'rejected'].includes(c.stages?.[s]?.status ?? ''),
+          )
+        : sequentialStages.includes(c.stage) || c.stage === 'sap'
+          ? [c.stage]
+          : [];
   const goTo = (elementId: string) =>
     document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   // The one thing this proposer has to do next, if any.
@@ -1029,7 +1059,8 @@ export default function CaseDetail() {
             stage={c.stage}
             stages={c.stages ?? {}}
             reviewStages={reviewStages}
-            sequence={approvalLevels}
+            sequence={sequentialStages}
+            gates={c.gateStages}
           />
           <div className="tabs" role="tablist" aria-label="Case sections">
             {CASE_TABS.map((t) => {
@@ -1060,7 +1091,7 @@ export default function CaseDetail() {
             hidden={tab !== 'overview'}
           >
             {(c.stage === 'review' ||
-              approvalLevels.includes(c.stage) ||
+              sequentialStages.includes(c.stage) ||
               c.stage === 'sap' ||
               c.stage === 'approved' ||
               c.stage === 'rejected' ||
@@ -1070,7 +1101,8 @@ export default function CaseDetail() {
                   stages={c.stages ?? {}}
                   reviewStages={reviewStages}
                   caseStage={c.stage}
-                  approvalLevels={approvalLevels}
+                  sequentialStages={sequentialStages}
+                  gates={c.gateStages}
                 />
               )}
 

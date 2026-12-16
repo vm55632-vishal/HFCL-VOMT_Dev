@@ -76,6 +76,21 @@ describe('case audit trail', () => {
     expect(c?.to).toContain('(changed)');
   });
 
+  it('records each reference given by the agency, labelled', () => {
+    const snap = buildTrailSnapshot({
+      general: { agencyBuckets: ['1', '12+'] },
+      agencyReferences: [{ name: 'Ravi', occupation: 'Banker', phone: '98765' }],
+    });
+    expect(snap['g.ar']).toBeUndefined();
+    expect(snap['ar.1.name']).toBe('Ravi');
+    expect(snap['ar.1.phone']).toBe('98765');
+    expect(snap['g.agencyBuckets']).toBe('1, 12+');
+    expect(describeTrailKey('ar.1.phone')).toEqual({
+      section: 'Reference given by agency',
+      label: 'Reference 1 · Phone no.',
+    });
+  });
+
   it('labels keys by section', () => {
     expect(describeTrailKey('rc.2.numberOfVehicles')).toEqual({
       section: 'RC limit',

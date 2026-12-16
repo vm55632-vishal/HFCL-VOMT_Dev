@@ -8,7 +8,7 @@ regulated enterprise. Built to withstand InfoSec review, VAPT, and forensic audi
 
 ## Quick start (local, fully offline)
 
-Prerequisites: **Node 20–22**, **Docker** (for the local stack), and pnpm via Corepack.
+Prerequisites: **Node 24 (22 also works)**, **Docker** (for the local stack), and pnpm via Corepack.
 
 ```bash
 corepack enable pnpm

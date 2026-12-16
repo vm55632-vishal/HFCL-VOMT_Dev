@@ -1,6 +1,6 @@
-// Create the approval-level roles (L1, L2, L3) and a demo login for each, holding that role in
-// every company (HFCL, HHFL). Idempotent; does NOT run the full destructive seed.
-// Mirrors create-reviewers.cjs. Run from apps/api: node scripts/create-approvers.cjs
+// Create the Evaluation Card approver role (`evaluation`) and a demo login holding it in every
+// company (HFCL, HHFL). Idempotent; does NOT run the full destructive seed.
+// Mirrors create-reviewers.cjs. Run from apps/api: node scripts/create-evaluator.cjs
 const fs = require('fs');
 const path = require('path');
 const { PrismaClient } = require('@prisma/client');
@@ -17,9 +17,7 @@ if (fs.existsSync(envFile)) {
 }
 
 const APPROVERS = [
-  { key: RoleKey.L1, email: 'l1@vop.local', name: 'L1 Approver' },
-  { key: RoleKey.L2, email: 'l2@vop.local', name: 'L2 Approver' },
-  { key: RoleKey.L3, email: 'l3@vop.local', name: 'L3 Approver' },
+  { key: RoleKey.Evaluation, email: 'evaluation@vop.local', name: 'Evaluation Card Approver' },
 ];
 
 (async () => {

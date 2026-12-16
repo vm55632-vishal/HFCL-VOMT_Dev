@@ -58,13 +58,12 @@ const ADMIN_PERM = 'user:read';
 
 // Review-stage queues, each shown to the role that owns it.
 const STAGE_QUEUES: { role: string; label: string }[] = [
+  { role: 'evaluation', label: 'Evaluation Card' },
+  { role: 'scm', label: 'SCM Approval' },
   { role: 'infosec', label: 'InfoSec Queue' },
   { role: 'fcu', label: 'FCU Queue' },
   { role: 'operation', label: 'Operation Queue' },
   { role: 'legal', label: 'Legal Queue' },
-  { role: 'l1', label: 'L1 Approvals' },
-  { role: 'l2', label: 'L2 Approvals' },
-  { role: 'l3', label: 'L3 Approvals' },
   { role: 'sap', label: 'SAP Confirmation' },
 ];
 
@@ -332,6 +331,7 @@ function initials(name: string): string {
 }
 
 function prettyRole(role?: string): string {
+  if (role === 'scm') return 'SCM Approver';
   if (!role) return 'Member';
   return role
     .split('_')

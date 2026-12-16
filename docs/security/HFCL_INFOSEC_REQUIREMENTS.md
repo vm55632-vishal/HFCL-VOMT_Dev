@@ -15,7 +15,7 @@ deployment phase. The code must not block them.
 - **Data and storage:** RDS PostgreSQL, S3 for documents, Redis for caching. Containers and databases sit in private subnets.
 - **Network edge:** traffic arrives over HTTPS, through AWS WAF and then an ALB.
 - **Users:** internal users sign in with HFCL Entra ID SSO and MFA. External users (FCU agencies, EY support) come in as Entra ID guests.
-- **Integrations:** SAP, Legality (e-sign), EY Nexus, Digi KYC, PAN/GST/MSME providers, FCU agencies and email.
+- **Integrations:** SAP, Legality (e-sign), IDfy (PAN), EY Nexus (GST, bank, MSME), Digi KYC, FCU agencies and email.
 - **Logging:** logs go to CloudWatch, then on to the HFCL SIEM/SOC.
 - **Clients:** a responsive web app on desktop and mobile browsers. There is no native app.
 - **Planned new features:** parallel approvals, enhanced validations, materiality assessment, vendor categorisation and mobile browser access.

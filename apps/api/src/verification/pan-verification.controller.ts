@@ -1,15 +1,45 @@
-import { Body, Controller, ForbiddenException, Post, Put } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
-import { PERMISSIONS } from '@vop/shared';
+import { PAN_RE, PERMISSIONS } from '@vop/shared';
 import { CurrentUser, type AuthUser } from '../auth/auth-user';
 import { RequirePermissions } from '../authz/permissions.decorator';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
 import { AuditService } from '../audit/audit.service';
+import { PanCheckService } from './pan-check.service';
 import { PanVerificationService } from './pan-verification.service';
 
 const panSchema = z.object({ pan: z.string().min(10).max(10) }).strict();
 type PanBody = z.infer<typeof panSchema>;
+
+// IDfy checks the PAN together with the holder's name and date, so all three are required.
+export const panCheckSchema = z
+  .object({
+    pan: z.string().trim().toUpperCase().regex(PAN_RE, 'Enter a valid PAN (e.g. ABCDE1234F).'),
+    name: z
+      .string()
+      .trim()
+      .min(1, "Enter the PAN holder's name.")
+      .max(200, 'The name is too long.'),
+    dob: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter the date as YYYY-MM-DD.')
+      .refine((v) => {
+        const d = new Date(`${v}T00:00:00Z`);
+        return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v) && d <= new Date();
+      }, 'Enter a real date that is not in the future.'),
+  })
+  .strict();
+type PanCheckBody = z.infer<typeof panCheckSchema>;
 
 const gstSchema = z.object({ gstin: z.string().min(15).max(15) }).strict();
 type GstBody = z.infer<typeof gstSchema>;
@@ -35,37 +65,28 @@ type TokenBody = z.infer<typeof tokenSchema>;
 export class PanVerificationController {
   constructor(
     private readonly pan: PanVerificationService,
+    private readonly checks: PanCheckService,
     private readonly audit: AuditService,
   ) {}
 
   @Post('pan')
-  @ApiOperation({ summary: 'Verify a PAN against the registry (EY Nexus CVR-API)' })
-  async verify(
+  @HttpCode(202)
+  @ApiOperation({
+    summary: 'Start a PAN verification (PAN + holder name + date) with IDfy; poll for the result',
+  })
+  verify(
     @CurrentUser() actor: AuthUser,
-    @Body(new ZodValidationPipe(panSchema)) body: PanBody,
+    @Body(new ZodValidationPipe(panCheckSchema)) body: PanCheckBody,
   ) {
-    // A PAN registry lookup supports onboarding — allow anyone who creates, edits, or oversees
-    // vendors (proposers and admins/reviewers), not just vendor:create.
-    const allowed =
-      actor.permissions.has(PERMISSIONS.VendorCreate) ||
-      actor.permissions.has(PERMISSIONS.VendorEdit) ||
-      actor.permissions.has(PERMISSIONS.VendorReadAll);
-    if (!allowed) {
-      throw new ForbiddenException('Not authorized to verify a PAN.');
-    }
-    const result = await this.pan.verify(body.pan, `user:${actor.id}`);
-    await this.audit.append({
-      action: 'pan.verify',
-      entityType: 'PanVerification',
-      entityId: result.pan,
-      actorId: actor.id,
-      detail: {
-        verified: result.verified,
-        status: result.status ?? null,
-        cached: result.cached ?? false,
-      },
-    });
-    return result;
+    assertMayVerifyPan(actor);
+    return this.checks.start(actor, body);
+  }
+
+  @Get('pan/:id')
+  @ApiOperation({ summary: 'Status and result of an own PAN verification' })
+  panResult(@CurrentUser() actor: AuthUser, @Param('id') id: string) {
+    assertMayVerifyPan(actor);
+    return this.checks.get(actor, id);
   }
 
   @Post('gst')
@@ -177,4 +198,13 @@ export class PanVerificationController {
     });
     return { ok: true };
   }
+}
+
+/** Anyone who creates, edits or oversees vendors may verify a PAN (not just vendor:create). */
+function assertMayVerifyPan(actor: AuthUser): void {
+  const allowed =
+    actor.permissions.has(PERMISSIONS.VendorCreate) ||
+    actor.permissions.has(PERMISSIONS.VendorEdit) ||
+    actor.permissions.has(PERMISSIONS.VendorReadAll);
+  if (!allowed) throw new ForbiddenException('Not authorized to verify a PAN.');
 }

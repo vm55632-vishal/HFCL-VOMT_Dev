@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { PERMISSIONS } from '@vop/shared';
+import { GATE_STAGES, PERMISSIONS } from '@vop/shared';
 import { ownedBy } from '../cases/case-ownership';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthUser } from '../auth/auth-user';
@@ -13,7 +13,7 @@ export interface DashboardStats {
   reviewRequired: number;
   byStage: { stage: string; count: number }[];
   byTier: { tier: string; count: number }[];
-  /** Open cases waiting at each review step right now (parallel reviews, levels, Operation, SAP). */
+  /** Open cases waiting at each review step right now (gates, parallel reviews, Operation, SAP). */
   pipeline: { stage: string; count: number }[];
   /** Cases raised in each of the last 8 weeks (oldest first), by where they stand now. */
   weekly: {
@@ -27,7 +27,9 @@ export interface DashboardStats {
 
 const CLOSED = ['approved', 'rejected', 'cancelled'];
 const WEEKS = 8;
-const SEQUENTIAL = ['l1', 'l2', 'l3', 'operation', 'sap'];
+const SEQUENTIAL = ['operation', 'sap'];
+/** Collection agencies pass these gates (the case's stage) before the parallel reviews. */
+const GATES: readonly string[] = GATE_STAGES;
 
 @Injectable()
 export class StatsService {
@@ -77,7 +79,7 @@ export class StatsService {
       this.prisma.case.count({ where: { ...reviewing, legalStage: { status: 'pending' } } }),
       this.prisma.case.groupBy({
         by: ['stage'],
-        where: { ...open, stage: { in: SEQUENTIAL } },
+        where: { ...open, stage: { in: [...GATES, ...SEQUENTIAL] } },
         _count: { _all: true },
       }),
       this.prisma.case.findMany({
@@ -88,6 +90,7 @@ export class StatsService {
     ]);
     const seq = (s: string) => bySequential.find((r) => r.stage === s)?._count._all ?? 0;
     const pipeline = [
+      ...GATES.map((s) => ({ stage: s, count: seq(s) })),
       { stage: 'fcu', count: fcu },
       { stage: 'infosec', count: infosec },
       { stage: 'legal', count: legal },

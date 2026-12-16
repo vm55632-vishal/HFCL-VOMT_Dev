@@ -5,23 +5,23 @@ const config = {
   panVerify: {
     enabled: true,
     baseUrl: 'https://provider.example.test',
-    serviceTypeId: '66',
     gstServiceTypeId: '12',
+    gstVerifyServiceTypeId: '30',
     token: undefined,
   },
 } as unknown as AppConfig;
 
 const prisma = { integrationToken: { findUnique: async () => ({ token: 'stored-token' }) } };
 
-function service(cache?: { get: () => Promise<unknown>; set: () => Promise<void> }) {
+function service() {
   const noCache = { get: async () => null, set: async () => undefined };
-  return new PanVerificationService(config, prisma as never, (cache ?? noCache) as never);
+  return new PanVerificationService(config, prisma as never, noCache as never);
 }
 
 const reply = (body: unknown) =>
   Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
 
-describe('PanVerificationService.verify', () => {
+describe('PanVerificationService (EY lookups)', () => {
   const realFetch = global.fetch;
   afterEach(() => {
     global.fetch = realFetch;
@@ -38,57 +38,24 @@ describe('PanVerificationService.verify', () => {
           },
         },
       })) as typeof fetch;
-    const r = await service().verify('ABCDE1234F');
+    const r = await service().verifyGstin('27ABCDE1234F1Z5');
     expect(r.verified).toBe(false);
     expect(r.message).toMatch(/not whitelisted/i);
-    expect(r.fields).toBeUndefined();
+    expect(r.details).toBeUndefined();
   });
 
-  it('does not treat a record with no holder name as verified', async () => {
+  it('lists the GSTINs registered on a PAN', async () => {
     global.fetch = (() =>
       reply({
-        response: { body: { statusCode: 200, data: { message: [{ pan_number: 'ABCDE1234F' }] } } },
+        response: { body: { data: [{ gstin: '27ABCDE1234F1Z5', authStatus: 'Active' }] } },
       })) as typeof fetch;
-    const r = await service().verify('ABCDE1234F');
-    expect(r.verified).toBe(false);
+    expect(await service().gstinsForPan('ABCDE1234F')).toEqual([
+      { gstin: '27ABCDE1234F1Z5', authStatus: 'Active' },
+    ]);
   });
 
-  it('verifies a normal record and maps the holder name', async () => {
-    global.fetch = (() =>
-      reply({
-        response: {
-          body: {
-            statusCode: 200,
-            data: {
-              message: [{ pan_number: 'ABCDE1234F', full_name: 'TEST PERSON', category: 'person' }],
-            },
-          },
-        },
-      })) as typeof fetch;
-    const r = await service().verify('ABCDE1234F');
-    expect(r.verified).toBe(true);
-    expect(r.name).toBe('TEST PERSON');
-  });
-
-  it('ignores an earlier cached "verified" answer that has no name', async () => {
-    const stale = { pan: 'ABCDE1234F', verified: true, fields: { aadhaarStatus: 'Not available' } };
-    let calls = 0;
-    global.fetch = (() => {
-      calls += 1;
-      return reply({
-        response: {
-          body: {
-            statusCode: 200,
-            data: { message: [{ pan_number: 'ABCDE1234F', full_name: 'TEST PERSON' }] },
-          },
-        },
-      });
-    }) as typeof fetch;
-    const r = await service({ get: async () => stale, set: async () => undefined }).verify(
-      'ABCDE1234F',
-      'scope-1',
-    );
-    expect(calls).toBeGreaterThan(0);
-    expect(r.name).toBe('TEST PERSON');
+  it('never throws when the GSTIN list cannot be fetched', async () => {
+    global.fetch = (() => Promise.reject(new Error('down'))) as typeof fetch;
+    expect(await service().gstinsForPan('ABCDE1234F')).toBeUndefined();
   });
 });

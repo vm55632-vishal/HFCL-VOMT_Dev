@@ -28,6 +28,39 @@ export interface PanResult {
   errors: string[];
 }
 
+/** Where a vendor's PAN check stands. "Not initiated" is a form state; it is never stored. */
+export type PanCheckStatus =
+  'not_initiated' | 'in_progress' | 'verified' | 'partially_matched' | 'failed';
+
+export const PAN_CHECK_STATUS_LABELS: Record<PanCheckStatus, string> = {
+  not_initiated: 'Not Initiated',
+  in_progress: 'In Progress',
+  verified: 'Verified',
+  partially_matched: 'Partially Matched',
+  failed: 'Failed',
+};
+
+export interface PanMatchFlags {
+  panValid: boolean;
+  nameMatch: boolean;
+  dobMatch: boolean;
+}
+
+/** All three agree: verified. Valid PAN with only the name or only the date: partially matched. */
+export function panCheckStatusOf(f: PanMatchFlags): PanCheckStatus {
+  if (!f.panValid || (!f.nameMatch && !f.dobMatch)) return 'failed';
+  return f.nameMatch && f.dobMatch ? 'verified' : 'partially_matched';
+}
+
+/** An individual's PAN carries a date of birth; any other holder's, the date it was formed. */
+export function panDateLabel(pan: string): string {
+  const type = (pan || '').trim().charAt(3).toUpperCase();
+  if (type === 'P') return 'Date of birth (as per PAN)';
+  return /[A-Z]/.test(type)
+    ? 'Date of incorporation (as per PAN)'
+    : 'Date of birth / incorporation (as per PAN)';
+}
+
 /** Validate PAN format and derive holder type. Does not call any external API. */
 export function validatePan(input: string): PanResult {
   const pan = (input || '').trim().toUpperCase();

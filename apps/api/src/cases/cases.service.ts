@@ -19,6 +19,11 @@ import {
   rcLimitsFromVehicles,
   categoryHasRcLimits,
   isAddressOwnership,
+  categoryHasAgencyDetails,
+  AGENCY_PERF_FIELDS,
+  AGENCY_REFERENCE_FIELDS,
+  type AgencyReferenceField,
+  type AgencyPerfField,
   categoryIsForeign,
   MANUAL_KYC_DOC_TYPE,
   DRAFT_AGREEMENT_DOC_TYPE,
@@ -27,12 +32,16 @@ import {
   newId,
   PERMISSIONS,
   activeReviewStages,
-  isApprovalLevel,
   isSequentialStage,
+  EVALUATION_STAGE,
+  GATE_STAGES,
+  SCM_STAGE,
+  isGateStage,
+  type GateStage,
+  categoryHasEvaluation,
   stageSequence,
   type SequentialStage,
-  nextAfterApproval,
-  normaliseApprovalLevels,
+  nextSequentialStage,
   isConstitution,
   managementRole,
   MANAGEMENT,
@@ -41,7 +50,6 @@ import {
   SAP_STAGE,
   STAGE_LABELS,
   STAGE_ROLE,
-  type ApprovalLevel,
   type ReviewStage,
   type RiskInput,
   type TierKey,
@@ -56,6 +64,7 @@ import { FieldEncryptionService } from '../crypto/field-encryption.service';
 import { BlindIndexService } from '../crypto/blind-index.service';
 import { WorkflowsService } from '../workflow/workflows.service';
 import { CategoriesService } from '../master-data/categories.service';
+import { DropdownsService } from '../master-data/dropdowns.service';
 import { ErpService } from '../lifecycle/erp.service';
 import { NotificationsService } from '../lifecycle/notifications.service';
 import {
@@ -69,7 +78,8 @@ import { caseOwnerIds, isCaseOwner, ownedBy } from './case-ownership';
 import { buildTrailSnapshot, diffTrailSnapshots, type TrailSnapshot } from './case-trail';
 
 /** Workflow stage keys that have their own per-stage reporting table. */
-type StageTable = 'draft' | 'infosec' | 'fcu' | 'operation' | 'sap' | 'legal' | 'l1' | 'l2' | 'l3';
+type StageTable =
+  'draft' | 'evaluation' | 'scm' | 'infosec' | 'fcu' | 'operation' | 'sap' | 'legal';
 
 /**
  * Prisma's `contains` does not escape SQL LIKE wildcards, so a typed `%` or `_` would match
@@ -133,6 +143,17 @@ export function tradeNameFor(input: {
   if (given) return given;
   const noGst = !input.gstin?.trim() || categoryIsForeign(input.categoryKey);
   return noGst ? input.legalName?.trim() || null : null;
+}
+
+/** Is a captured PAN result for the holder name and date now on the case? */
+export function samePanHolder(
+  payload: Record<string, unknown>,
+  holderName: unknown,
+  dob: string,
+): boolean {
+  const f = (payload.fields ?? {}) as { name?: string; dob?: string };
+  const norm = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, '').toUpperCase() : '');
+  return !!norm(holderName) && norm(f.name) === norm(holderName) && !!dob && f.dob === dob;
 }
 
 /** Strip identifiers a reviewer doesn't need from a captured registry response. */
@@ -262,7 +283,9 @@ export type DraftInput = Omit<Partial<CaseCreateInput>, 'partners' | 'references
   rcLimits?: Partial<RcLimitInput>[];
 };
 
-export interface CaseCreateInput {
+export interface CaseCreateInput extends Partial<Record<AgencyPerfField, number | null>> {
+  /** References given by the agency (Vendor Collection). */
+  agencyReferences?: Partial<Record<string, string>>[];
   categoryKey: string;
   partners?: PartnerInput[];
   references?: ReferenceInput[];
@@ -301,8 +324,35 @@ export interface CaseCreateInput {
   agreementMode?: 'digital' | 'manual' | string;
   /** Registered address: owned, leased or rented. */
   addressOwnership?: string;
+  // Agency details (Vendor Collection only).
+  agencyLoanProducts?: string[];
+  agencyBuckets?: string[];
+  agencyProducts?: string[];
+  agencyRelatedParty?: string;
+  agencyAppointedFor?: string;
+  agencyAdditional?: 'yes' | 'no' | string;
+  agencyOtherBusiness?: string;
+  agencyReason?: string;
+  agencyTargets?: string;
+  agencyLocations?: string;
+  agencyManagers?: number | null;
+  agencyTelecallers?: number | null;
+  agencyCollectors?: number | null;
+  agencyBackOffice?: number | null;
+  agencyComputers?: number | null;
+  agencyPhoneLines?: number | null;
+  agencyFax?: number | null;
+  agencyVehicles?: number | null;
+  agencyCanInvest?: string;
+  agencyDcaPersonMet?: string;
+  agencyDcaStayingSince?: string;
+  agencyDcaOwnership?: string;
+  agencyDcaPermanentAddress?: string;
+  agencyDcaOrgProcess?: string;
   /** Date of incorporation / commencement of business (YYYY-MM-DD). */
   incorporationDate?: string;
+  panHolderName?: string;
+  panDob?: string;
   bankAccount?: string;
   bankName?: string;
   branch?: string;
@@ -346,6 +396,68 @@ function dateOnly(v?: string | null): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/** The agency details columns: kept for a collection agency, cleared for every other category. */
+/**
+ * Rows for case_agency_reference: the references given by a collection agency, in order. Empty rows
+ * are dropped, and other categories have none.
+ */
+function agencyReferenceRows(
+  input: Pick<CaseCreateInput, 'agencyReferences'> & { categoryKey?: string },
+) {
+  if (!categoryHasAgencyDetails(input.categoryKey)) return [];
+  return (input.agencyReferences ?? [])
+    .map((r) => Object.fromEntries(AGENCY_REFERENCE_FIELDS.map((k) => [k, (r[k] ?? '').trim()])))
+    .filter((r) => Object.values(r).some(Boolean))
+    .map((r, i) => ({ id: newId(), position: i, ...(r as Record<AgencyReferenceField, string>) }));
+}
+
+function agencyColumns(
+  input: Partial<
+    Pick<CaseCreateInput, Exclude<`agency${string}` & keyof CaseCreateInput, 'agencyReferences'>>
+  > & {
+    categoryKey?: string;
+  },
+) {
+  const on = categoryHasAgencyDetails(input.categoryKey);
+  const list = (v?: string[]) =>
+    on && v ? [...new Set(v.map((x) => x.trim()).filter(Boolean))] : [];
+  const text = (v?: string) => (on && v?.trim()) || null;
+  const count = (v?: number | null) => (on && Number.isInteger(v) && v! >= 0 ? v! : null);
+  return {
+    agencyLoanProducts: list(input.agencyLoanProducts),
+    agencyBuckets: list(input.agencyBuckets),
+    agencyProducts: list(input.agencyProducts),
+    agencyRelatedParty: text(input.agencyRelatedParty),
+    agencyAppointedFor: text(input.agencyAppointedFor),
+    agencyAdditional:
+      on && (input.agencyAdditional === 'yes' || input.agencyAdditional === 'no')
+        ? input.agencyAdditional
+        : null,
+    agencyOtherBusiness: text(input.agencyOtherBusiness),
+    agencyReason: text(input.agencyReason),
+    agencyTargets: text(input.agencyTargets),
+    agencyLocations: text(input.agencyLocations),
+    agencyManagers: count(input.agencyManagers),
+    agencyTelecallers: count(input.agencyTelecallers),
+    agencyCollectors: count(input.agencyCollectors),
+    agencyBackOffice: count(input.agencyBackOffice),
+    agencyComputers: count(input.agencyComputers),
+    agencyPhoneLines: count(input.agencyPhoneLines),
+    agencyFax: count(input.agencyFax),
+    agencyVehicles: count(input.agencyVehicles),
+    agencyCanInvest: text(input.agencyCanInvest),
+    agencyDcaPersonMet: text(input.agencyDcaPersonMet),
+    agencyDcaStayingSince: text(input.agencyDcaStayingSince),
+    agencyDcaOwnership: text(input.agencyDcaOwnership),
+    agencyDcaPermanentAddress: text(input.agencyDcaPermanentAddress),
+    agencyDcaOrgProcess: text(input.agencyDcaOrgProcess),
+    ...(Object.fromEntries(AGENCY_PERF_FIELDS.map((k) => [k, count(input[k])])) as Record<
+      AgencyPerfField,
+      number | null
+    >),
+  };
+}
+
 /** Legal's stage status while the proposer still has to send the draft agreement. */
 export const AWAITING_DRAFT = 'awaiting_draft';
 
@@ -367,6 +479,8 @@ export class CasesService {
     private readonly verificationCache: VerificationCacheService,
     private readonly team: TeamStructureService,
     @Inject(STORAGE_PROVIDER) private readonly storage: StorageProvider,
+    // Last, so scripts that build this service by position keep their argument order.
+    private readonly dropdowns: DropdownsService,
   ) {}
 
   private readonly logger = new Logger(CasesService.name);
@@ -400,7 +514,7 @@ export class CasesService {
   }
 
   /**
-   * The review stages and approval levels whose case list is "my work" for this user. Empty for
+   * The review stages whose case list is "my work" for this user. Empty for
    * administrators and auditors, who keep the full view.
    */
   private reviewerStages(actor: AuthUser): string[] {
@@ -411,7 +525,7 @@ export class CasesService {
       return [];
     }
     return actor.roles.filter(
-      (r) => REVIEW_STAGES.includes(r as ReviewStage) || r === 'sap' || isApprovalLevel(r),
+      (r) => REVIEW_STAGES.includes(r as ReviewStage) || r === 'sap' || isGateStage(r),
     );
   }
 
@@ -541,6 +655,8 @@ export class CasesService {
       signatoryPanBlindIndex: input.signatoryPan ? this.blind.index(input.signatoryPan) : null,
       panEnc: input.pan ? await this.crypto.encryptToString(input.pan) : null,
       panBlindIndex: input.pan ? this.blind.index(input.pan) : null,
+      panHolderName: input.panHolderName?.trim() || null,
+      panDobEnc: input.panDob ? await this.crypto.encryptToString(input.panDob) : null,
       gstin: input.gstin ?? null,
       gstinBlindIndex: input.gstin ? this.blind.index(input.gstin) : null,
       ifsc: input.ifsc ?? null,
@@ -554,6 +670,7 @@ export class CasesService {
           ? input.agreementMode
           : null,
       addressOwnership: isAddressOwnership(input.addressOwnership) ? input.addressOwnership : null,
+      ...agencyColumns(input),
       incorporationDate: dateOnly(input.incorporationDate),
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
@@ -624,6 +741,12 @@ export class CasesService {
       case 'draft':
         await this.prisma.caseDraft.upsert(args);
         break;
+      case 'evaluation':
+        await this.prisma.caseEvaluation.upsert(args);
+        break;
+      case 'scm':
+        await this.prisma.caseScm.upsert(args);
+        break;
       case 'infosec':
         await this.prisma.caseInfosec.upsert(args);
         break;
@@ -638,15 +761,6 @@ export class CasesService {
         break;
       case 'legal':
         await this.prisma.caseLegal.upsert(args);
-        break;
-      case 'l1':
-        await this.prisma.caseL1.upsert(args);
-        break;
-      case 'l2':
-        await this.prisma.caseL2.upsert(args);
-        break;
-      case 'l3':
-        await this.prisma.caseL3.upsert(args);
         break;
       default:
         break; // no dedicated table for this stage
@@ -682,7 +796,8 @@ export class CasesService {
         )
       : null;
     const save = async (kind: VerificationKind, identifier: string, cacheKey: string) => {
-      if (stored && stored.get(kind) === this.blind.index(identifier)) return;
+      // A PAN can be verified again with a corrected name or date, so it is always refreshed.
+      if (kind !== 'pan' && stored && stored.get(kind) === this.blind.index(identifier)) return;
       try {
         const hit = await this.verificationCache.get<Record<string, unknown>>(
           scope,
@@ -777,13 +892,12 @@ export class CasesService {
     // can render each parallel stage's status and the SAP completion indicators.
     const stageRel: Record<string, string> = {
       draft: 'draftStage',
+      evaluation: 'evaluationStage',
+      scm: 'scmStage',
       infosec: 'infosecStage',
       fcu: 'fcuStage',
       operation: 'operationStage',
       legal: 'legalStage',
-      l1: 'l1Stage',
-      l2: 'l2Stage',
-      l3: 'l3Stage',
       sap: 'sapStage',
     };
     const stages: Record<string, Record<string, unknown> | null> = {};
@@ -838,22 +952,28 @@ export class CasesService {
       : Promise.resolve();
     subNameDone.catch(() => undefined);
     out.stages = stages;
+    // The gates a collection agency passes before the parallel reviews: Evaluation Card, then SCM.
+    // A case Evaluation Card approved before SCM existed has no SCM row and does not go through it.
+    out.gateStages =
+      categoryHasEvaluation(c.categoryKey as string | undefined) && stages.evaluation
+        ? GATE_STAGES.filter(
+            (g) => g !== SCM_STAGE || stages.scm || stages.evaluation?.status !== 'approved',
+          )
+        : [];
     out.reviewStages = activeReviewStages(
       Boolean(c.infosecRequired),
       categoryIsForeign(c.categoryKey as string | undefined),
     );
-    // The steps after the parallel reviews, in order (approval levels, then Operation). The web
-    // shows these as one-after-another stages before SAP.
-    out.approvalLevels = stageSequence(
-      normaliseApprovalLevels(c.approvalLevels as string[] | undefined),
-      categoryIsForeign(c.categoryKey as string | undefined),
-    );
+    // The steps after the parallel reviews, in order. The web shows these as
+    // one-after-another stages before SAP.
+    out.sequentialStages = stageSequence(categoryIsForeign(c.categoryKey as string | undefined));
 
     // Registry results captured when the vendor was entered (PAN / GST / bank / MSME), decrypted
     // for the "full details" view. Data minimisation: the full PAN number, Aadhaar details and the
     // bank reference are dropped, and the bank account number is masked.
     const captured = (c.responses as CapturedResponse[] | undefined) ?? [];
     const registry: Record<string, unknown> = {};
+    const panDobOnCase = await this.plain(g.panDobEnc as string | null | undefined);
     await Promise.all(
       captured.map(async (r) => {
         try {
@@ -871,8 +991,12 @@ export class CasesService {
             verified: r.verified,
             status: r.status,
             ...sanitiseRegistry(r.kind, payload),
-            // False when the PAN / GSTIN / account changed after this result was captured.
-            current: !!r.identifierBlindIndex && r.identifierBlindIndex === currentIndex,
+            // False when the PAN / GSTIN / account changed after this result was captured (for the
+            // PAN, also when the holder's name or date did: the three are verified together).
+            current:
+              !!r.identifierBlindIndex &&
+              r.identifierBlindIndex === currentIndex &&
+              (r.kind !== 'pan' || samePanHolder(payload, g.panHolderName, panDobOnCase)),
           };
         } catch {
           /* an undecryptable payload is simply omitted */
@@ -893,6 +1017,7 @@ export class CasesService {
     out.registry = registry;
     delete out.panEnc;
     delete out.panBlindIndex;
+    delete out.panDobEnc;
     delete out.bankAccountEnc;
     delete out.bankBlindIndex;
     delete out.gstinBlindIndex;
@@ -913,6 +1038,8 @@ export class CasesService {
     } else {
       out.pan = g.panEnc ? '••••••••••' : null;
     }
+    // Personal data, so it follows the PAN: revealed only with it.
+    out.panDob = panDobOnCase ? (reveal ? panDobOnCase : '••••••••••') : null;
     if (reveal && g.bankAccountEnc) {
       out.bankAccount = await this.crypto.decryptFromString(g.bankAccountEnc as string);
     } else {
@@ -960,6 +1087,9 @@ export class CasesService {
       email: r.email,
     }));
     delete out.vendorReferences;
+    out.agencyReferences = (
+      (c.agencyReferences as Record<AgencyReferenceField, string>[] | undefined) ?? []
+    ).map((r) => Object.fromEntries(AGENCY_REFERENCE_FIELDS.map((k) => [k, r[k]])));
     const ts = c.teamStructure as Record<string, unknown> | null | undefined;
     out.teamStructure = ts ? Object.fromEntries(TEAM_FIELDS.map((k) => [k, ts[k] ?? ''])) : null;
     out.teamOverriddenFields = (ts?.overriddenFields as string[] | null | undefined) ?? [];
@@ -1275,7 +1405,7 @@ export class CasesService {
     // network round trip, so doing these one after another was the main cause of slow submits.
     const [category, , ref, generalData, partnerRows, teamRow, duplicates] = await Promise.all([
       this.categories.get(input.categoryKey),
-      this.assertSubCategory(input),
+      Promise.all([this.assertSubCategory(input), this.dropdowns.assertAgency({ ...input })]),
       this.nextRef(),
       this.buildGeneralData(input),
       this.buildPartnerRows(input.partners, input.constitution),
@@ -1309,8 +1439,7 @@ export class CasesService {
     // Submitting the case fans it out to the parallel reviewers (FCU/Operation/Legal, + InfoSec
     // when flagged). The case sits in the "review" phase until every active stage is approved.
     const stages = activeReviewStages(infosecRequired, categoryIsForeign(input.categoryKey));
-    // Approval levels (L1/L2/L3) the category uses; the case keeps them even if the category changes.
-    const approvalLevels = normaliseApprovalLevels(category.approvalLevels);
+    const evalOn = categoryHasEvaluation(input.categoryKey);
 
     // Phase B — the case, its vendor detail, checklist and activity in one atomic transaction.
     // The audit entry starts in parallel (lock + previous hash) and is written only once this
@@ -1326,18 +1455,19 @@ export class CasesService {
           subCategoryKey: input.subCategoryKey ?? null,
           workflowKey: published.key,
           workflowVersion: published.version,
-          stage: 'review',
+          // A collection agency goes to Evaluation Card first; the parallel reviews open after it.
+          stage: evalOn ? EVALUATION_STAGE : 'review',
           tier,
           riskScore: risk.score,
           createdById: actor.id,
           lastUpdatedById: actor.id,
           infosecRequired,
-          approvalLevels,
           general: {
             create: { id: newId(), ...generalData } as Prisma.CaseGeneralCreateWithoutCaseInput,
           },
           partners: { create: partnerRows },
           vendorReferences: { create: this.buildReferenceRows(input.references) },
+          agencyReferences: { create: agencyReferenceRows(input) },
           rcLimits: { create: this.buildRcLimitRows(input.rcLimits, input.categoryKey) },
           ...(teamRow ? { teamStructure: { create: { id: newId(), ...teamRow } } } : {}),
           checklist: {
@@ -1355,12 +1485,10 @@ export class CasesService {
                 id: newId(),
                 actorId: actor.id,
                 action: 'submitted_for_review',
-                toStage: 'review',
-                note: `Parallel review opened: ${stages.join(', ')}.${
-                  approvalLevels.length
-                    ? ` Then approval by ${approvalLevels.map((l) => l.toUpperCase()).join(' → ')}.`
-                    : ''
-                }`,
+                toStage: evalOn ? EVALUATION_STAGE : 'review',
+                note: evalOn
+                  ? 'Sent to Evaluation Card.'
+                  : `Parallel review opened: ${stages.join(', ')}.`,
               },
             ],
           },
@@ -1376,17 +1504,19 @@ export class CasesService {
       category: input.categoryKey,
       duplicateFlags: duplicates.length,
       infosecRequired,
-      approvalLevels,
       teamOverridden: teamRow.overriddenFields,
       ...(onBehalfOfId ? { onBehalfOf: proposer.email } : {}),
-      to: 'review',
+      to: evalOn ? EVALUATION_STAGE : 'review',
     });
 
     // Phase C — open each active parallel stage, seed the (gated) SAP row, and persist the
     // PAN/GST/bank/MSME responses shown on the form, in parallel with finishing the audit entry.
     const openedAt = new Date();
     await Promise.all([
-      ...stages.map((s) =>
+      ...(evalOn
+        ? [this.writeStage(id, EVALUATION_STAGE, { status: 'pending', enteredAt: openedAt })]
+        : []),
+      ...(evalOn ? [] : stages).map((s) =>
         this.writeStage(
           id,
           s,
@@ -1398,7 +1528,6 @@ export class CasesService {
           ),
         ),
       ),
-      ...approvalLevels.map((l) => this.writeStage(id, l, { status: 'waiting' })),
       this.writeStage(id, SAP_STAGE, { status: 'waiting' }),
       this.captureResponses(id, actor, {
         pan: input.pan,
@@ -1420,15 +1549,12 @@ export class CasesService {
     };
   }
 
-  /** The parallel review stages that are active for a case (InfoSec when flagged; no FCU abroad). */
-  /** The case's sequential steps after the parallel reviews: its approval levels, then Operation. */
-  private sequenceFor(c: { approvalLevels: string[]; categoryKey: string }): SequentialStage[] {
-    return stageSequence(
-      normaliseApprovalLevels(c.approvalLevels),
-      categoryIsForeign(c.categoryKey),
-    );
+  /** The case's sequential steps after the parallel reviews: Operation (not for a foreign vendor). */
+  private sequenceFor(c: { categoryKey: string }): SequentialStage[] {
+    return stageSequence(categoryIsForeign(c.categoryKey));
   }
 
+  /** The parallel review stages that are active for a case (InfoSec when flagged; no FCU abroad). */
   private activeStagesFor(c: { infosecRequired: boolean; categoryKey: string }): ReviewStage[] {
     return activeReviewStages(c.infosecRequired, categoryIsForeign(c.categoryKey));
   }
@@ -1447,7 +1573,11 @@ export class CasesService {
   }
 
   private async readStage(caseId: string, stageKey: string): Promise<{ status: string } | null> {
-    switch (stageKey as ReviewStage | ApprovalLevel | typeof SAP_STAGE) {
+    switch (stageKey as ReviewStage | typeof SAP_STAGE | GateStage) {
+      case 'evaluation':
+        return this.prisma.caseEvaluation.findUnique({ where: { caseId } });
+      case 'scm':
+        return this.prisma.caseScm.findUnique({ where: { caseId } });
       case 'infosec':
         return this.prisma.caseInfosec.findUnique({ where: { caseId } });
       case 'fcu':
@@ -1458,12 +1588,6 @@ export class CasesService {
         return this.prisma.caseLegal.findUnique({ where: { caseId } });
       case 'sap':
         return this.prisma.caseSap.findUnique({ where: { caseId } });
-      case 'l1':
-        return this.prisma.caseL1.findUnique({ where: { caseId } });
-      case 'l2':
-        return this.prisma.caseL2.findUnique({ where: { caseId } });
-      case 'l3':
-        return this.prisma.caseL3.findUnique({ where: { caseId } });
       default:
         return null;
     }
@@ -1472,9 +1596,9 @@ export class CasesService {
   /**
    * A parallel reviewer (InfoSec/FCU/Operation/Legal) acts on their own stage. Send-back reopens
    * only that stage for the proposer; reject fails the whole case; when every active stage is
-   * approved the case moves to its first approval level (L1/L2/L3), or to the SAP confirmation gate
-   * when it uses none. An approval level acts the same way once it is current; approving it moves
-   * the case to its next level, then to SAP. `extra.agreement` is stored for Legal.
+   * approved the case moves to Operation, or to the SAP confirmation gate for a foreign vendor.
+   * Operation acts the same way once it is current; approving it moves the case to SAP.
+   * `extra.agreement` is stored for Legal.
    */
   /**
    * FCU approval: the address checks come from whoever conducted them. Handed to an agency, the
@@ -1528,14 +1652,15 @@ export class CasesService {
   async stageDecision(
     actor: AuthUser,
     id: string,
-    stageKey: ReviewStage | ApprovalLevel,
+    stageKey: ReviewStage | GateStage,
     decision: 'approve' | 'reject' | 'sendback',
     note?: string,
     extra?: { agreement?: string; fcu?: FcuFindings },
   ) {
-    // Approval levels and Operation run one after another; the rest are parallel reviews.
-    const isLevel = isSequentialStage(stageKey);
-    if (!isLevel && !REVIEW_STAGES.includes(stageKey)) {
+    if (isGateStage(stageKey)) return this.gateDecision(actor, id, stageKey, decision, note);
+    // Operation runs on its own after the others, which are parallel reviews.
+    const isStep = isSequentialStage(stageKey);
+    if (!isStep && !REVIEW_STAGES.includes(stageKey)) {
       throw new BadRequestException('Unknown review stage.');
     }
     // The case, this stage's row and (for FCU) the uploaded report are independent reads.
@@ -1568,12 +1693,16 @@ export class CasesService {
       );
     }
     const active = this.activeStagesFor(c);
-    const levels = this.sequenceFor(c);
-    if (isLevel ? !levels.includes(stageKey) : !active.includes(stageKey as ReviewStage)) {
+    const steps = this.sequenceFor(c);
+    if (
+      isStep
+        ? !steps.includes(stageKey as SequentialStage)
+        : !active.includes(stageKey as ReviewStage)
+    ) {
       throw new BadRequestException('This stage is not part of this case’s review.');
     }
     // Sequential steps run one after another: only the step the case is on can act.
-    if (!current || current.status !== 'pending' || (isLevel && c.stage !== stageKey)) {
+    if (!current || current.status !== 'pending' || (isStep && c.stage !== stageKey)) {
       throw new BadRequestException('This stage is not awaiting your review.');
     }
     if ((decision === 'reject' || decision === 'sendback') && !note?.trim()) {
@@ -1616,9 +1745,9 @@ export class CasesService {
           toStage:
             decision === 'sendback'
               ? 'draft'
-              : isLevel
+              : isStep
                 ? decision === 'approve'
-                  ? nextAfterApproval(levels, stageKey)
+                  ? nextSequentialStage(steps, stageKey)
                   : 'rejected'
                 : 'review',
           note: note?.trim() || null,
@@ -1630,12 +1759,12 @@ export class CasesService {
     // (above): if two reviewers act at once, the later reader then sees both decisions, so the case
     // can never stall in "review" with every stage approved.
     let phase: string = c.stage;
-    if (isLevel) {
-      // Sequential: approve hands the case to the next level (or SAP); send-back waits for the
-      // proposer, who resubmits straight back to this level.
+    if (isStep) {
+      // Sequential: approve hands the case to the next step (or SAP); send-back waits for the
+      // proposer, who resubmits straight back to this step.
       phase =
         decision === 'approve'
-          ? nextAfterApproval(levels, stageKey)
+          ? nextSequentialStage(steps, stageKey)
           : decision === 'reject'
             ? 'rejected'
             : 'review';
@@ -1647,13 +1776,13 @@ export class CasesService {
         // One or more stages need the proposer; surface the case to them while others hold.
         phase = 'review';
       } else if (active.every((s) => statuses[s] === 'approved')) {
-        // All reviews done -> the first approval level, or the SAP confirmation gate.
-        phase = nextAfterApproval(levels);
+        // All reviews done -> Operation, or the SAP confirmation gate.
+        phase = nextSequentialStage(steps);
       } else {
         phase = 'review';
       }
     }
-    // The stage the case moves into (an approval level or SAP) opens for its owner.
+    // The stage the case moves into (Operation or SAP) opens for its owner.
     const opens = phase !== c.stage && (phase === SAP_STAGE || isSequentialStage(phase));
 
     // Move the case, open the SAP row (if now due) and write the audit entry together; the audit
@@ -1683,6 +1812,149 @@ export class CasesService {
       audited,
     ]);
     return { ok: true, stage: stageKey, status, phase };
+  }
+
+  /**
+   * The gate a collection agency case has not passed yet, if any. SCM only counts once it has a row:
+   * a case Evaluation Card approved before SCM existed went straight to the reviews.
+   */
+  private async openGate(id: string): Promise<{ stage: GateStage; status: string } | null> {
+    const rows = await Promise.all(GATE_STAGES.map((g) => this.readStage(id, g)));
+    const i = rows.findIndex((r) => r && r.status !== 'approved');
+    return i < 0 ? null : { stage: GATE_STAGES[i]!, status: rows[i]!.status };
+  }
+
+  /**
+   * The two gates a collection agency case passes before any other review, one after the other.
+   *  - Evaluation Card: approve sends the case to SCM; send-back needs a remark and returns it to the
+   *    proposer, whose resubmission comes straight back here. It cannot reject.
+   *  - SCM Approval and Feedback: approve opens the parallel reviews (Legal waits for a draft
+   *    agreement when one is due, as on submit); reject closes the case. Both need a remark, and it
+   *    cannot send back.
+   */
+  private async gateDecision(
+    actor: AuthUser,
+    id: string,
+    gate: GateStage,
+    decision: 'approve' | 'reject' | 'sendback',
+    note?: string,
+  ) {
+    const scm = gate === SCM_STAGE;
+    const label = STAGE_LABELS[gate] ?? gate;
+    if (!scm && decision === 'reject') {
+      throw new BadRequestException(
+        'Evaluation Card can approve a request or send it back for correction, not reject it.',
+      );
+    }
+    if (scm && decision === 'sendback') {
+      throw new BadRequestException('SCM can approve or reject a request, not send it back.');
+    }
+    const [c, current] = await Promise.all([
+      this.prisma.case.findUnique({
+        where: { id },
+        include: { general: { select: { agreementMode: true, signAgreement: true } } },
+      }),
+      this.readStage(id, gate),
+    ]);
+    if (!c) throw new NotFoundException('Case not found.');
+    const owns =
+      actor.roles.includes(STAGE_ROLE[gate]) || actor.permissions.has(PERMISSIONS.WorkflowManage);
+    if (!owns) {
+      throw new ForbiddenException(`Only the ${label} approver can act on this stage.`);
+    }
+    if (CLOSED_STAGES.includes(c.stage)) {
+      throw new BadRequestException('This case is closed, so it can no longer be reviewed.');
+    }
+    if (c.onHold) {
+      throw new BadRequestException(
+        'This case is on hold. It has to be resumed before it can be reviewed.',
+      );
+    }
+    if (
+      !categoryHasEvaluation(c.categoryKey) ||
+      c.stage !== gate ||
+      current?.status !== 'pending'
+    ) {
+      throw new BadRequestException(`This case is not awaiting ${label}.`);
+    }
+    const remark = note?.trim() || null;
+    if (!remark && scm) {
+      throw new BadRequestException('A remark is required to approve or reject this request.');
+    }
+    if (!remark && decision === 'sendback') {
+      throw new BadRequestException('Give a remark saying what needs correcting.');
+    }
+
+    const at = new Date();
+    const approve = decision === 'approve';
+    const status = approve ? 'approved' : decision === 'reject' ? 'rejected' : 'sent_back';
+    // SCM approved: the parallel reviews open now. Legal waits when a draft agreement is still due.
+    const active = approve && scm ? this.activeStagesFor(c) : [];
+    const foreign = categoryIsForeign(c.categoryKey);
+    const draftDue =
+      active.length > 0 &&
+      c.general?.agreementMode === 'manual' &&
+      (!foreign || c.general?.signAgreement === 'yes');
+    const legalWaits = draftDue && (await this.draftAgreementCount(id)) === 0;
+    // Send-back waits for the proposer in `review` (like Operation), so the case leaves the
+    // Evaluation Card queue.
+    const phase = approve && !scm ? SCM_STAGE : decision === 'reject' ? 'rejected' : 'review';
+
+    const caseUpdated = Promise.resolve(
+      this.prisma.case.update({
+        where: { id },
+        data: { stage: phase, lastUpdatedById: actor.id },
+      }),
+    );
+    const audited = this.audit.append(
+      {
+        action: `case.stage_${decision}`,
+        entityType: 'Case',
+        entityId: id,
+        actorId: actor.id,
+        detail: {
+          ref: c.ref,
+          stage: gate,
+          decision,
+          phase,
+          ...(active.length ? { opened: active } : {}),
+          remark: remark ?? undefined,
+        },
+      },
+      { after: caseUpdated },
+    );
+    audited.catch(() => undefined);
+    const opened = active.length ? `Parallel review opened: ${active.join(', ')}.` : '';
+    await Promise.all([
+      this.writeStage(id, gate, {
+        status,
+        decision,
+        remark,
+        actionedById: actor.id,
+        completedAt: at,
+      }),
+      this.prisma.caseActivity.create({
+        data: {
+          id: newId(),
+          caseId: id,
+          actorId: actor.id,
+          action: `${gate}_${decision}`,
+          fromStage: gate,
+          toStage: decision === 'sendback' ? 'draft' : phase,
+          note:
+            approve && !scm
+              ? [remark, 'Sent to SCM Approval and Feedback.'].filter(Boolean).join(' ')
+              : [remark, opened].filter(Boolean).join(' '),
+        },
+      }),
+      caseUpdated,
+      phase === SCM_STAGE
+        ? this.writeStage(id, SCM_STAGE, { status: 'pending', decision: null, enteredAt: at })
+        : Promise.resolve(),
+      ...active.map((s) => this.writeStage(id, s, this.openStagePatch(s, legalWaits, at))),
+      audited,
+    ]);
+    return { ok: true, stage: gate, status, phase };
   }
 
   /** Backwards-compatible alias for the existing InfoSec endpoint. */
@@ -1805,7 +2077,6 @@ export class CasesService {
         assigneeId: true,
         infosecRequired: true,
         categoryKey: true,
-        approvalLevels: true,
         erpRef: true,
       },
     });
@@ -1944,13 +2215,25 @@ export class CasesService {
         }
         const sap = await this.readStage(id, SAP_STAGE);
         const after = await this.stageStatuses(id, active);
-        // Sequential steps (levels, Operation): a rejected one reopens; the case resumes at the first
+        // Sequential steps (Operation): a rejected one reopens; the case resumes at the first
         // one not approved.
-        const levels = this.sequenceFor(c);
-        const levelRows = await Promise.all(levels.map((l) => this.readStage(id, l)));
-        const resumeLevel = levels.find((_, i) => levelRows[i]?.status !== 'approved');
+        const steps = this.sequenceFor(c);
+        const stepRows = await Promise.all(steps.map((s) => this.readStage(id, s)));
+        const resumeStep = steps.find((_, i) => stepRows[i]?.status !== 'approved');
+        // A collection agency closed at a gate goes back to that gate, not past it.
+        const gate = categoryHasEvaluation(c.categoryKey) ? await this.openGate(id) : null;
         let phase: string = 'review';
-        if (sap?.status === 'rejected') {
+        if (gate) {
+          // Evaluation Card sent it back: it waits for the proposer's changes, in `review`.
+          if (gate.status !== 'sent_back') {
+            phase = gate.stage;
+            await this.writeStage(id, gate.stage, {
+              status: 'pending',
+              decision: null,
+              enteredAt: new Date(),
+            });
+          }
+        } else if (sap?.status === 'rejected') {
           await this.writeStage(id, SAP_STAGE, {
             status: 'pending',
             decision: null,
@@ -1958,8 +2241,8 @@ export class CasesService {
           });
           phase = SAP_STAGE;
         } else if (active.every((s) => after[s] === 'approved')) {
-          phase = resumeLevel ?? SAP_STAGE;
-          const row = resumeLevel ? levelRows[levels.indexOf(resumeLevel)] : sap;
+          phase = resumeStep ?? SAP_STAGE;
+          const row = resumeStep ? stepRows[steps.indexOf(resumeStep)] : sap;
           if (!row || row.status !== 'pending') {
             await this.writeStage(id, phase, {
               status: 'pending',
@@ -2058,6 +2341,7 @@ export class CasesService {
           ? input.agreementMode
           : null,
       addressOwnership: isAddressOwnership(input.addressOwnership) ? input.addressOwnership : null,
+      ...agencyColumns(input),
       incorporationDate: dateOnly(input.incorporationDate),
       bankName: t(input.bankName),
       branch: t(input.branch),
@@ -2103,6 +2387,10 @@ export class CasesService {
         g[idxCol] = this.blind.index(v.trim());
       }
     }
+    if (input.panHolderName !== undefined) g.panHolderName = t(input.panHolderName);
+    if (input.panDob !== undefined && !input.panDob.includes('\u2022')) {
+      g.panDobEnc = input.panDob ? await this.crypto.encryptToString(input.panDob) : null;
+    }
     return g;
   }
 
@@ -2141,6 +2429,7 @@ export class CasesService {
         },
         partners: { create: partnerRows },
         vendorReferences: { create: this.buildReferenceRows(input.references) },
+        agencyReferences: { create: agencyReferenceRows(input) },
         rcLimits: { create: this.buildRcLimitRows(input.rcLimits, input.categoryKey) },
         teamStructure: { create: { id: newId(), ...teamRow } },
         activity: {
@@ -2207,6 +2496,7 @@ export class CasesService {
         onBehalfOfId: proposer.id === c.createdById ? null : proposer.id,
         partners: { deleteMany: {}, create: partnerRows },
         vendorReferences: { deleteMany: {}, create: this.buildReferenceRows(input.references) },
+        agencyReferences: { deleteMany: {}, create: agencyReferenceRows(input) },
         rcLimits: {
           deleteMany: {},
           create: this.buildRcLimitRows(input.rcLimits, input.categoryKey),
@@ -2286,8 +2576,8 @@ export class CasesService {
     // Decide which stages to (re)open. A fresh draft opens the whole active set; otherwise only the
     // stages that were sent back, plus any newly-active stage with no row yet (e.g. InfoSec toggled on).
     const isDraft = c.stage === 'draft';
-    // The sequential steps (approval levels, then Operation) a send-back can come from.
-    const caseLevels = stageSequence(normaliseApprovalLevels(c.approvalLevels), foreign);
+    // The sequential steps (Operation) a send-back can come from.
+    const caseSteps = stageSequence(foreign);
     const unmasked = (v?: string) => (v && !v.includes('•') ? v : null);
 
     // Every check and lookup below is independent, so they run together: each one is a database
@@ -2299,7 +2589,23 @@ export class CasesService {
           : this.assertDigiKycDone(id)
         : null,
       this.categories.get(input.categoryKey),
-      this.assertSubCategory(input),
+      Promise.all([
+        this.assertSubCategory(input),
+        // A resubmitted case may keep an option an admin has since retired; a draft may not.
+        (isDraft
+          ? Promise.resolve({})
+          : this.prisma.caseGeneral.findUnique({
+              where: { caseId: id },
+              select: {
+                agencyLoanProducts: true,
+                agencyBuckets: true,
+                agencyProducts: true,
+                agencyRelatedParty: true,
+                agencyAppointedFor: true,
+              },
+            })
+        ).then((held) => this.dropdowns.assertAgency({ ...input }, held ?? {})),
+      ]),
       this.assertPersonPhoto(id, input.constitution),
       // Agreement signed manually: Legal waits until the proposer sends a draft agreement.
       input.agreementMode === 'manual' && (!foreign || input.signAgreement === 'yes')
@@ -2309,7 +2615,7 @@ export class CasesService {
         ? null
         : Promise.all([
             Promise.all(active.map((s) => this.readStage(id, s))),
-            Promise.all(caseLevels.map((l) => this.readStage(id, l))),
+            Promise.all(caseSteps.map((s) => this.readStage(id, s))),
           ]),
       // First submission of a draft runs duplicate detection, as create() does for a new case.
       isDraft
@@ -2331,18 +2637,32 @@ export class CasesService {
     ]);
 
     const reopen: ReviewStage[] = [];
-    // An approval level that sent the case back; on resubmit the case returns straight to it.
-    let returnToLevel: SequentialStage | undefined;
-    if (isDraft) {
+    // A sequential step that sent the case back; on resubmit the case returns straight to it.
+    let returnToStep: SequentialStage | undefined;
+    // Evaluation Card (collection agencies): a first submission goes to it alone, and so does a
+    // resubmission it sent back. The parallel reviews open only once it approves.
+    const evalOn = categoryHasEvaluation(input.categoryKey);
+    const evalRow = evalOn && !isDraft ? await this.readStage(id, EVALUATION_STAGE) : null;
+    if (evalRow?.status === 'pending') {
+      throw new BadRequestException('This case is with Evaluation Card and cannot be changed now.');
+    }
+    // With SCM: a resubmission would open the parallel reviews without its approval.
+    if (c.stage === SCM_STAGE) {
+      throw new BadRequestException('This case is with SCM and cannot be changed now.');
+    }
+    const toEvaluation = evalOn && (isDraft || evalRow?.status === 'sent_back');
+    if (toEvaluation) {
+      // Nothing else reopens yet.
+    } else if (isDraft) {
       reopen.push(...active);
     } else {
-      const [rows, levelRows] = stageRows!;
+      const [rows, stepRows] = stageRows!;
       active.forEach((s, i) => {
         const row = rows[i];
         if (!row || row.status === 'sent_back') reopen.push(s);
       });
-      returnToLevel = caseLevels.find((_, i) => levelRows[i]?.status === 'sent_back');
-      if (reopen.length === 0 && !returnToLevel) {
+      returnToStep = caseSteps.find((_, i) => stepRows[i]?.status === 'sent_back');
+      if (reopen.length === 0 && !returnToStep) {
         throw new BadRequestException('This case has no stage awaiting your changes.');
       }
     }
@@ -2352,12 +2672,17 @@ export class CasesService {
       this.workflows.publishedDefinition(category.workflowKey),
       this.team.resolve(proposer, input.teamOverrides),
     ]);
-    // First submission takes the category's approval levels; a resubmitted case keeps its own.
-    const approvalLevels = isDraft
-      ? normaliseApprovalLevels(category.approvalLevels)
-      : normaliseApprovalLevels(c.approvalLevels);
-    // A review stage that was sent back runs first; otherwise the case goes back to the level.
-    const nextStage: string = reopen.length === 0 && returnToLevel ? returnToLevel : 'review';
+    // A review stage that was sent back runs first; otherwise the case goes back to the step.
+    const toStage: string = toEvaluation
+      ? EVALUATION_STAGE
+      : reopen.length === 0 && returnToStep
+        ? returnToStep
+        : 'review';
+    const reopened: string[] = [
+      ...(toEvaluation ? [EVALUATION_STAGE] : []),
+      ...reopen,
+      ...(returnToStep ? [returnToStep] : []),
+    ];
     const risk = assessRisk(this.riskInputFrom(input, category.enhancedDueDiligence));
     const tier = risk.tier;
 
@@ -2400,6 +2725,7 @@ export class CasesService {
           ? input.agreementMode
           : null,
       addressOwnership: isAddressOwnership(input.addressOwnership) ? input.addressOwnership : null,
+      ...agencyColumns(input),
       incorporationDate: dateOnly(input.incorporationDate),
       bankName: input.bankName ?? null,
       branch: input.branch ?? null,
@@ -2425,6 +2751,11 @@ export class CasesService {
     if (!isMasked(input.pan)) {
       general.panEnc = await this.crypto.encryptToString(input.pan as string);
       general.panBlindIndex = this.blind.index(input.pan as string);
+      // The name and date belong to the verified PAN, so they change only with it.
+      if (input.panHolderName?.trim()) general.panHolderName = input.panHolderName.trim();
+      if (input.panDob && !input.panDob.includes('•')) {
+        general.panDobEnc = await this.crypto.encryptToString(input.panDob);
+      }
     }
     if (!isMasked(input.bankAccount)) {
       general.bankAccountEnc = await this.crypto.encryptToString(input.bankAccount as string);
@@ -2446,11 +2777,10 @@ export class CasesService {
         subCategoryKey: input.subCategoryKey ?? null,
         workflowKey: def.key,
         workflowVersion: def.version,
-        stage: nextStage,
+        stage: toStage,
         tier,
         riskScore: risk.score,
         infosecRequired,
-        approvalLevels,
         lastUpdatedById: actor.id,
         onBehalfOfId: proposer.id === c.createdById ? null : proposer.id,
         ...(isDraft
@@ -2473,6 +2803,7 @@ export class CasesService {
           deleteMany: {},
           createMany: { data: this.buildReferenceRows(input.references) },
         },
+        agencyReferences: { deleteMany: {}, createMany: { data: agencyReferenceRows(input) } },
         rcLimits: {
           deleteMany: {},
           createMany: { data: this.buildRcLimitRows(input.rcLimits, input.categoryKey) },
@@ -2495,13 +2826,14 @@ export class CasesService {
             id: newId(),
             actorId: actor.id,
             action: isDraft ? 'submitted_for_review' : 'resubmitted',
-            toStage: nextStage,
-            note: isDraft
-              ? `Parallel review opened: ${reopen.join(', ')}.`
-              : `Amended and resubmitted; reopened for review: ${[
-                  ...reopen,
-                  ...(returnToLevel ? [returnToLevel] : []),
-                ].join(', ')}.`,
+            toStage,
+            note: toEvaluation
+              ? isDraft
+                ? 'Sent to Evaluation Card.'
+                : 'Amended and resubmitted to Evaluation Card.'
+              : isDraft
+                ? `Parallel review opened: ${reopen.join(', ')}.`
+                : `Amended and resubmitted; reopened for review: ${reopened.join(', ')}.`,
           },
         },
       },
@@ -2510,14 +2842,22 @@ export class CasesService {
     // Reopen the chosen stages for review; ensure a (gated) SAP row exists.
     const reopenedAt = new Date();
     await Promise.all([
+      ...(toEvaluation
+        ? [
+            this.writeStage(id, EVALUATION_STAGE, {
+              status: 'pending',
+              decision: null,
+              enteredAt: reopenedAt,
+            }),
+          ]
+        : []),
       ...reopen.map((s) =>
         this.writeStage(id, s, this.openStagePatch(s, draftDocs === 0, reopenedAt)),
       ),
-      // A fresh submission seeds its approval levels; a level that sent the case back reopens.
-      ...(isDraft ? approvalLevels.map((l) => this.writeStage(id, l, { status: 'waiting' })) : []),
-      ...(returnToLevel
+      // A sequential step that sent the case back reopens.
+      ...(returnToStep
         ? [
-            this.writeStage(id, returnToLevel, {
+            this.writeStage(id, returnToStep, {
               status: reopen.length === 0 ? 'pending' : 'waiting',
               decision: null,
               enteredAt: reopenedAt,
@@ -2545,15 +2885,15 @@ export class CasesService {
               infosecRequired,
               teamOverridden: teamRow.overriddenFields,
               from: c.stage,
-              to: nextStage,
+              to: toStage,
             }
           : {
               ref: c.ref,
               tier,
-              reopened: [...reopen, ...(returnToLevel ? [returnToLevel] : [])],
+              reopened,
               infosecRequired,
               from: c.stage,
-              to: nextStage,
+              to: toStage,
             },
       ),
     ]);
@@ -2564,9 +2904,9 @@ export class CasesService {
       riskScore: risk.score,
       drivers: risk.drivers,
       duplicates,
-      stage: nextStage,
+      stage: toStage,
       infosecRequired,
-      reopened: [...reopen, ...(returnToLevel ? [returnToLevel] : [])],
+      reopened,
     };
   }
 
@@ -2596,13 +2936,14 @@ export class CasesService {
         general: true,
         partners: { orderBy: { position: 'asc' } },
         vendorReferences: { orderBy: { position: 'asc' } },
+        agencyReferences: { orderBy: { position: 'asc' } },
         rcLimits: { orderBy: { position: 'asc' } },
         teamStructure: true,
       },
     });
     if (!c) throw new NotFoundException('Case not found.');
     const g = c.general;
-    const [category, subNames, pan, bankAccount, signatoryPan, partners, prevRaw] =
+    const [category, subNames, pan, bankAccount, signatoryPan, panDob, partners, prevRaw] =
       await Promise.all([
         this.categories
           .get(c.categoryKey)
@@ -2617,6 +2958,7 @@ export class CasesService {
         this.plain(g?.panEnc),
         this.plain(g?.bankAccountEnc),
         this.plain(g?.signatoryPanEnc),
+        this.plain(g?.panDobEnc),
         Promise.all(
           c.partners.map(async (p) => ({
             role: p.role,
@@ -2642,9 +2984,10 @@ export class CasesService {
     const next = buildTrailSnapshot({
       category,
       subCategory: c.subCategoryKey ? (subNames.get(c.subCategoryKey) ?? c.subCategoryKey) : null,
-      general: g ? { ...g, pan, bankAccount, signatoryPan } : null,
+      general: g ? { ...g, pan, bankAccount, signatoryPan, panDob } : null,
       partners,
       references: c.vendorReferences,
+      agencyReferences: c.agencyReferences,
       rcLimits: c.rcLimits,
       team: c.teamStructure,
     });
@@ -2790,8 +3133,12 @@ export class CasesService {
         legal: 'legalStage',
       };
       const relKey = rel[filters.queue];
-      if (filters.queue === 'sap' || isSequentialStage(filters.queue)) {
-        // SAP, the approval levels and Operation are sequential: the case's stage says whose turn.
+      if (
+        filters.queue === 'sap' ||
+        isGateStage(filters.queue) ||
+        isSequentialStage(filters.queue)
+      ) {
+        // The gates, Operation and SAP are sequential: the case's stage says whose turn.
         where.stage = filters.queue;
       } else if (relKey) {
         where[relKey] = { status: 'pending' };
@@ -2908,19 +3255,19 @@ export class CasesService {
         general: true,
         partners: { orderBy: { position: 'asc' } },
         vendorReferences: { orderBy: { position: 'asc' } },
+        agencyReferences: { orderBy: { position: 'asc' } },
         rcLimits: { orderBy: { position: 'asc' } },
         teamStructure: true,
         checklist: { orderBy: { itemId: 'asc' } },
         comments: { orderBy: { at: 'asc' } },
         activity: { orderBy: { at: 'asc' } },
         draftStage: true,
+        evaluationStage: true,
+        scmStage: true,
         infosecStage: true,
         fcuStage: true,
         operationStage: true,
         legalStage: true,
-        l1Stage: true,
-        l2Stage: true,
-        l3Stage: true,
         sapStage: true,
         responses: {
           select: {

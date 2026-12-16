@@ -1,7 +1,7 @@
 // Create the FCU vendor role, a sample FCU vendor for every Indian state in every company (dummy
 // names and example.com emails), and a demo agency login (fcuvendor@vop.local) linked to the HFCL
 // Karnataka one. Idempotent; does NOT run the full destructive seed.
-// Mirrors create-approvers.cjs. Run from apps/api: node scripts/create-fcu-vendor.cjs
+// Mirrors create-reviewers.cjs. Run from apps/api: node scripts/create-fcu-vendor.cjs
 const fs = require('fs');
 const path = require('path');
 const { PrismaClient } = require('@prisma/client');

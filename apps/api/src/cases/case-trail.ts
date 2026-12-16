@@ -6,6 +6,15 @@
  * every value that is encrypted at rest (PAN, bank account, personal identifiers) is masked there.
  */
 import {
+  AGENCY_FIELD_LABELS,
+  AGENCY_INFRA_LABELS,
+  AGENCY_INVEST_LABEL,
+  AGENCY_DCA_LABELS,
+  AGENCY_PERF_FIELDS,
+  AGENCY_PERF_LABELS,
+  AGENCY_PERF_TITLE,
+  AGENCY_REFERENCE_LABELS,
+  AGENCY_REFERENCES_TITLE,
   MANAGEMENT,
   PERSON_FIELD_LABELS,
   maskAccount,
@@ -35,6 +44,8 @@ const GENERAL: { field: string; section: string; label: string; mask?: Mask }[] 
   { field: 'legalName', section: 'Vendor & tax', label: 'Legal name' },
   { field: 'tradeName', section: 'Vendor & tax', label: 'Trade name' },
   { field: 'pan', section: 'Vendor & tax', label: 'Vendor PAN', mask: 'pan' },
+  { field: 'panHolderName', section: 'Vendor & tax', label: 'PAN holder name' },
+  { field: 'panDob', section: 'Vendor & tax', label: 'PAN holder date', mask: 'hidden' },
   { field: 'gstin', section: 'Vendor & tax', label: 'GSTIN number' },
   { field: 'constitution', section: 'Vendor & tax', label: 'Type of constitution' },
   { field: 'natureOfService', section: 'Vendor & tax', label: 'Type of services' },
@@ -94,6 +105,27 @@ const GENERAL: { field: string; section: string; label: string; mask?: Mask }[] 
   { field: 'signAgreement', section: 'Questionnaire', label: 'Proceed with vendor agreement' },
   { field: 'kycMode', section: 'Questionnaire', label: 'KYC route' },
   { field: 'agreementMode', section: 'Questionnaire', label: 'Agreement signing' },
+  ...(Object.keys(AGENCY_FIELD_LABELS) as (keyof typeof AGENCY_FIELD_LABELS)[]).map((field) => ({
+    field,
+    section: 'Agency details',
+    label: AGENCY_FIELD_LABELS[field],
+  })),
+  ...(Object.keys(AGENCY_INFRA_LABELS) as (keyof typeof AGENCY_INFRA_LABELS)[]).map((field) => ({
+    field,
+    section: 'Infrastructure of agency',
+    label: AGENCY_INFRA_LABELS[field],
+  })),
+  { field: 'agencyCanInvest', section: 'Infrastructure of agency', label: AGENCY_INVEST_LABEL },
+  ...(Object.keys(AGENCY_DCA_LABELS) as (keyof typeof AGENCY_DCA_LABELS)[]).map((field) => ({
+    field,
+    section: 'DCA analysis',
+    label: AGENCY_DCA_LABELS[field],
+  })),
+  ...AGENCY_PERF_FIELDS.map((field) => ({
+    field,
+    section: AGENCY_PERF_TITLE,
+    label: `${AGENCY_PERF_LABELS[field]} (%)`,
+  })),
   { field: 'isecItHardware', section: 'Information security', label: 'Supplies IT hardware' },
   { field: 'isecItSoftware', section: 'Information security', label: 'Supplies IT software' },
   { field: 'isecAccessSystem', section: 'Information security', label: 'Access to systems' },
@@ -170,11 +202,18 @@ export interface TrailSource {
   partners?: { role: string; values: Record<string, unknown> }[];
   references?: Record<string, unknown>[];
   rcLimits?: Record<string, unknown>[];
+  /** References given by a collection agency (case_agency_reference). */
+  agencyReferences?: Record<string, unknown>[];
   team?: Record<string, unknown> | null;
 }
 
 function display(v: unknown): string {
   if (v === null || v === undefined) return '';
+  if (Array.isArray(v))
+    return v
+      .map((x) => display(x))
+      .filter(Boolean)
+      .join(', ');
   if (typeof v === 'boolean') return v ? 'Yes' : 'No';
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === 'object' && 'toString' in v) return String(v).trim(); // Prisma Decimal
@@ -199,6 +238,9 @@ export function buildTrailSnapshot(src: TrailSource): TrailSnapshot {
   }
   (src.references ?? []).forEach((r, i) => {
     for (const f of Object.keys(REFERENCE_LABELS)) put(`r.${i + 1}.${f}`, r[f]);
+  });
+  (src.agencyReferences ?? []).forEach((r, i) => {
+    for (const f of Object.keys(AGENCY_REFERENCE_LABELS)) put(`ar.${i + 1}.${f}`, r[f]);
   });
   (src.rcLimits ?? []).forEach((r, i) => {
     for (const f of Object.keys(RC_LABELS)) put(`rc.${i + 1}.${f}`, r[f]);
@@ -236,6 +278,11 @@ export function describeTrailKey(key: string): { section: string; label: string;
       return {
         section: 'References',
         label: `Reference ${a} · ${REFERENCE_LABELS[b] ?? b}`,
+      };
+    case 'ar':
+      return {
+        section: AGENCY_REFERENCES_TITLE,
+        label: `Reference ${a} · ${AGENCY_REFERENCE_LABELS[b as keyof typeof AGENCY_REFERENCE_LABELS] ?? b}`,
       };
     case 'rc':
       return {

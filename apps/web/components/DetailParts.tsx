@@ -19,6 +19,32 @@ export interface VendorDetailsData {
   addressCountry?: string | null;
   /** Registered address: owned / leased / rented. */
   addressOwnership?: string | null;
+  /** Agency details (Vendor Collection). */
+  agencyLoanProducts?: string[];
+  agencyBuckets?: string[];
+  agencyProducts?: string[];
+  agencyRelatedParty?: string | null;
+  agencyAppointedFor?: string | null;
+  agencyAdditional?: string | null;
+  agencyOtherBusiness?: string | null;
+  agencyReason?: string | null;
+  agencyTargets?: string | null;
+  agencyLocations?: string | null;
+  agencyManagers?: number | null;
+  agencyTelecallers?: number | null;
+  agencyCollectors?: number | null;
+  agencyBackOffice?: number | null;
+  agencyComputers?: number | null;
+  agencyPhoneLines?: number | null;
+  agencyFax?: number | null;
+  agencyVehicles?: number | null;
+  agencyCanInvest?: string | null;
+  agencyReferences?: Record<string, string>[];
+  agencyDcaPersonMet?: string | null;
+  agencyDcaStayingSince?: string | null;
+  agencyDcaOwnership?: string | null;
+  agencyDcaPermanentAddress?: string | null;
+  agencyDcaOrgProcess?: string | null;
   /** Date of incorporation / commencement of business (YYYY-MM-DD). */
   incorporationDate?: string | null;
   addressState?: string | null;
@@ -104,6 +130,10 @@ export interface VendorDetailsData {
     pan?: {
       verified?: boolean;
       status?: string | null;
+      /** Set on checks made through IDfy (PAN + name + date). */
+      nameMatch?: boolean;
+      dobMatch?: boolean;
+      completedAt?: string;
       fields?: {
         name?: string;
         fatherName?: string;

@@ -107,13 +107,25 @@ const SECTIONS: { title: string; tiles: Tile[] }[] = [
       {
         href: '/admin/categories',
         title: 'Vendor categories',
-        text: 'Categories, sub-categories and their approval levels.',
+        text: 'Categories and sub-categories.',
         icon: 'tag',
         perm: 'settings:read',
         count: () =>
           len(apiFetch<unknown[]>('/categories?all=true')).then((n) => ({
             value: n,
             label: 'categories',
+          })),
+      },
+      {
+        href: '/admin/dropdowns',
+        title: 'Dropdown master',
+        text: 'Options of the questionnaire dropdowns, such as loan product and buckets.',
+        icon: 'list',
+        perm: 'settings:read',
+        count: () =>
+          len(apiFetch<unknown[]>('/dropdowns/all')).then((n) => ({
+            value: n,
+            label: 'options',
           })),
       },
       {

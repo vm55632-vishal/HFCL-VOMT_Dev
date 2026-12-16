@@ -73,13 +73,15 @@ export interface AppConfig {
     supabase: { url?: string; anonKey?: string; jwtSecret?: string; serviceRoleKey?: string };
   };
   observability: { logLevel: Env['VOP_LOG_LEVEL']; otelEnabled: boolean; otelEndpoint?: string };
+  /** PAN verification provider (IDfy). */
+  idfy: { baseUrl: string; accountId?: string; apiKey?: string };
+  /** GST / bank / MSME registry lookups (EY Nexus). */
   panVerify: {
     enabled: boolean;
     baseUrl: string;
     username?: string;
     password?: string;
     token?: string;
-    serviceTypeId: string;
     gstServiceTypeId: string;
     gstVerifyServiceTypeId: string;
     bankVerifyServiceTypeId: string;
@@ -173,13 +175,17 @@ function shape(env: Env): AppConfig {
       otelEnabled: env.VOP_OTEL_ENABLED,
       otelEndpoint: env.VOP_OTEL_EXPORTER_OTLP_ENDPOINT,
     },
+    idfy: {
+      baseUrl: env.VOP_IDFY_BASE_URL,
+      accountId: env.VOP_IDFY_ACCOUNT_ID,
+      apiKey: env.VOP_IDFY_API_KEY,
+    },
     panVerify: {
       enabled: env.VOP_PAN_VERIFY_ENABLED,
       baseUrl: env.VOP_EY_NEXUS_BASE_URL,
       username: env.VOP_EY_NEXUS_USERNAME,
       password: env.VOP_EY_NEXUS_PASSWORD,
       token: env.VOP_EY_NEXUS_TOKEN,
-      serviceTypeId: env.VOP_EY_PAN_SERVICE_TYPE_ID,
       gstServiceTypeId: env.VOP_EY_GST_BY_PAN_SERVICE_TYPE_ID,
       gstVerifyServiceTypeId: env.VOP_EY_GST_VERIFY_SERVICE_TYPE_ID,
       bankVerifyServiceTypeId: env.VOP_EY_BANK_VERIFY_SERVICE_TYPE_ID,

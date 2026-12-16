@@ -456,10 +456,6 @@
   background: var(--violet-bg);
   color: var(--violet);
 }
-.rwf__icon--level {
-  background: var(--brand-tint-deep);
-  color: var(--accent);
-}
 .rwf__sap {
   font-size: 0.82rem;
   font-weight: 800;
@@ -975,4 +971,51 @@
   .csteps__item.is-current::after {
     display: none;
   }
+}
+
+/* ------------------------------------------------ vendor form (raise / edit a case): compact */
+.caseform h1 {
+  margin-bottom: 4px;
+  font-size: 1.4rem;
+}
+.caseform .crumbs {
+  margin-bottom: 4px;
+}
+.caseform .card {
+  margin-bottom: 12px;
+  padding: 14px 18px;
+  border-radius: 14px;
+}
+.caseform .card > h2,
+.caseform h2 {
+  margin-bottom: 10px;
+  font-size: 1rem;
+}
+.caseform .grid2 {
+  gap: 10px 16px;
+}
+.caseform .grid2 label,
+.caseform .field {
+  gap: 4px;
+}
+.caseform .field {
+  margin-bottom: 10px;
+}
+.caseform input:not([type='radio']):not([type='checkbox']),
+.caseform select {
+  padding: 7px 10px;
+}
+.caseform textarea {
+  min-height: 64px;
+  padding: 7px 10px;
+}
+/* Wide screens: three fields to a row. */
+@media (min-width: 1280px) {
+  .caseform .grid2 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+/* The form's step journey (Draft request -> ... -> Review & submit). */
+.fsteps {
+  margin-top: 4px;
 }

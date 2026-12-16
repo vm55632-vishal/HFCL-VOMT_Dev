@@ -22,7 +22,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, 'deploy', 'hostinger');
 const apiDir = path.join(root, 'apps', 'api');
 const webDir = path.join(root, 'apps', 'web');
-const NODE_ENGINES = '>=20 <23';
+const NODE_ENGINES = '>=22 <25';
 
 const run = (cmd, opts = {}) => {
   console.log(`\n> ${cmd}`);

@@ -14,9 +14,8 @@ export enum RoleKey {
   Operation = 'operation',
   Legal = 'legal',
   Sap = 'sap',
-  L1 = 'l1',
-  L2 = 'l2',
-  L3 = 'l3',
+  Evaluation = 'evaluation',
+  Scm = 'scm',
   Auditor = 'auditor',
   Vendor = 'vendor',
   FcuVendor = 'fcu_vendor',
@@ -163,29 +162,32 @@ export const ROLES: Record<RoleKey, RoleDefinition> = {
     builtIn: true,
     permissions: [...REVIEW, P.VendorViewSensitive, P.DocumentDownload],
   },
-  [RoleKey.L1]: {
-    key: RoleKey.L1,
-    label: 'L1 Approver',
+  [RoleKey.Evaluation]: {
+    key: RoleKey.Evaluation,
+    label: 'Evaluation Card Approver',
     description:
-      'First approval level. Approves, rejects or returns a case after the parallel reviews, for categories that use L1.',
+      'Collection agencies (Vendor Collection): reviews the submitted request before the other reviews start, and approves it or sends it back to the proposer for correction.',
     builtIn: true,
-    permissions: [...REVIEW, P.VendorViewSensitive, P.DocumentDownload],
+    permissions: [
+      P.VendorReadAll,
+      P.WorkflowStageView,
+      P.WorkflowStageApprove,
+      P.VendorViewSensitive,
+    ],
   },
-  [RoleKey.L2]: {
-    key: RoleKey.L2,
-    label: 'L2 Approver',
+  [RoleKey.Scm]: {
+    key: RoleKey.Scm,
+    label: 'SCM Approver',
     description:
-      'Second approval level. Acts after L1 (or after the reviews when L1 is not used), for categories that use L2.',
+      'Collection agencies (Vendor Collection): acts after Evaluation Card. Reads the request, then approves or rejects it with a remark before the other reviews start.',
     builtIn: true,
-    permissions: [...REVIEW, P.VendorViewSensitive, P.DocumentDownload],
-  },
-  [RoleKey.L3]: {
-    key: RoleKey.L3,
-    label: 'L3 Approver',
-    description:
-      'Third approval level. The last approval before SAP confirmation, for categories that use L3.',
-    builtIn: true,
-    permissions: [...REVIEW, P.VendorViewSensitive, P.DocumentDownload],
+    permissions: [
+      P.VendorReadAll,
+      P.WorkflowStageView,
+      P.WorkflowStageApprove,
+      P.WorkflowStageReject,
+      P.VendorViewSensitive,
+    ],
   },
   [RoleKey.Auditor]: {
     key: RoleKey.Auditor,

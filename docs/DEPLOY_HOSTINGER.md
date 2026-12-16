@@ -36,7 +36,7 @@ itself; don't unzip it into `public_html`, which is for PHP sites and is publicl
 | Setting          | Value                                                        |
 | ---------------- | ------------------------------------------------------------ |
 | Application type | NestJS (or Other)                                            |
-| Node.js version  | 22 (or 20)                                                   |
+| Node.js version  | 24 (or 22)                                                   |
 | Package manager  | npm                                                          |
 | Build command    | `npm run build` (only regenerates the database client)       |
 | Output directory | **leave empty** (or `.`): the app runs from the package root |
@@ -65,7 +65,7 @@ value is given:
 | `VOP_TRUST_PROXY_HOPS`                                     | `2` (the client address arrives through the website and Hostinger's proxy)                            |
 | `VOP_CORS_ORIGINS`                                         | the website address, e.g. `https://vomt.your-domain.com`                                              |
 | `VOP_COOKIE_SECURE`                                        | `true`                                                                                                |
-| `VOP_PAN_VERIFY_ENABLED`                                   | `false` for a demo (otherwise the real PAN service is called with the EY credentials)                 |
+| `VOP_PAN_VERIFY_ENABLED`                                   | `false` for a demo (otherwise the real GST / bank / MSME services are called with the EY credentials) |
 
 Do **not** set `PORT` or `VOP_API_PORT`: Hostinger assigns the port and the API uses it.
 
@@ -78,7 +78,7 @@ Add a second Node.js app and upload `vomt-web.zip`.
 | Setting          | Value                                                |
 | ---------------- | ---------------------------------------------------- |
 | Application type | Next.js                                              |
-| Node.js version  | 22 (or 20)                                           |
+| Node.js version  | 24 (or 22)                                           |
 | Package manager  | npm                                                  |
 | Build command    | `npm run build` (prebuilt: it only prints a message) |
 | Output directory | `.next`                                              |

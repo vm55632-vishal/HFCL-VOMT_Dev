@@ -206,6 +206,71 @@ describe('management structure by type of constitution', () => {
       expect(paths({ ...v, addressOwnership: o })).toEqual([]);
     }
   });
+  it('asks a collection agency whether it is related to the Hero group; no one else', () => {
+    const v = { ...base, constitution: 'charitable_trust', partners: [] };
+    const agency = { ...v, categoryKey: 'vendor_collection' };
+    const agencyOk = {
+      ...agency,
+      agencyRelatedParty: 'No',
+      agencyReferences: [
+        {
+          name: 'Ravi',
+          occupation: 'Banker',
+          company: 'ABC Ltd',
+          phone: '9876543210',
+          feedback: 'Good',
+        },
+      ],
+    };
+    expect(paths(agencyOk)).toEqual([]);
+    expect(paths(agency)).toEqual(['agencyRelatedParty', 'agencyReferences']);
+    expect(
+      paths({
+        ...agency,
+        agencyRelatedParty: 'No',
+        agencyReferences: [{ name: 'Ravi', phone: '98' }],
+      }),
+    ).toEqual([
+      'agencyReferences.0.occupation',
+      'agencyReferences.0.company',
+      'agencyReferences.0.feedback',
+    ]);
+    expect(
+      paths({
+        ...agency,
+        agencyRelatedParty: 'No',
+        agencyLoanProducts: ['EL', 'PL'],
+        agencyBuckets: ['12+'],
+        agencyAdditional: 'yes',
+        agencyReason: 'Coverage in Pune',
+        agencyManagers: 2,
+        agencyCollectors: 0,
+        agencyCanInvest: 'Yes, a dialler',
+        agencyDcaPersonMet: 'Mr. Rao, owner',
+        agencyDcaOwnership: 'Rented',
+        agencyPerfEfficiency1to2: 85,
+        agencyPerfTurnover12plus: 0,
+        agencyReferences: [
+          {
+            name: 'Ravi',
+            occupation: 'Banker',
+            company: 'ABC Ltd',
+            phone: '9876543210',
+            feedback: 'Good',
+          },
+        ],
+      }),
+    ).toEqual([]);
+    expect(paths(v)).toEqual([]);
+    expect(createSchema.safeParse({ ...agencyOk, agencyPerfSettlement3to6: 101 }).success).toBe(
+      false,
+    );
+    for (const bad of [-1, 2.5, '3']) {
+      expect(createSchema.safeParse({ ...agencyOk, agencyFax: bad }).success).toBe(false);
+    }
+    expect(createSchema.safeParse({ ...agencyOk, agencyAdditional: 'maybe' }).success).toBe(false);
+    expect(createSchema.safeParse({ ...agencyOk, agencyLoanProducts: 'EL' }).success).toBe(false);
+  });
 });
 
 describe('referenceSchema', () => {

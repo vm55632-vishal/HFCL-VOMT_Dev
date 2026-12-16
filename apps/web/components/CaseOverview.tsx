@@ -22,13 +22,12 @@ export function caseDate(iso?: string | null, withTime = true): string {
 }
 
 const STEP_NAMES: Record<string, string> = {
+  evaluation: 'Evaluation Card',
+  scm: 'SCM Approval',
   infosec: 'InfoSec',
   fcu: 'FCU',
   legal: 'Legal',
   operation: 'Operation',
-  l1: 'L1 Approval',
-  l2: 'L2 Approval',
-  l3: 'L3 Approval',
   sap: 'SAP Confirmation',
   review: 'Reviews',
   draft: 'Draft',
@@ -185,14 +184,18 @@ export function CaseSteps({
   stages,
   reviewStages,
   sequence,
+  gates = [],
 }: {
   stage: string;
   stages: Record<string, StageRow | null>;
   reviewStages: string[];
-  /** The steps after the reviews, in order (approval levels, Operation). */
+  /** The steps after the reviews, in order (Operation). */
   sequence: string[];
+  /** A collection agency: the gates it passes before the reviews (Evaluation Card, then SCM). */
+  gates?: string[];
 }) {
   const approved = (s: string) => stages[s]?.status === 'approved';
+  const atGate = gates.find((g) => !approved(g));
   const reviewsDone = reviewStages.length > 0 && reviewStages.every(approved);
   const ended = stage === 'rejected' || stage === 'cancelled';
   const steps: { key: string; label: string; done: boolean; current: boolean }[] = [
@@ -203,11 +206,17 @@ export function CaseSteps({
       done: stage !== 'draft',
       current: false,
     },
+    ...gates.map((g) => ({
+      key: g,
+      label: stepName(g),
+      done: stage === 'approved' || approved(g),
+      current: stage === g || (stage === 'review' && atGate === g),
+    })),
     {
       key: 'review',
       label: 'Reviews',
       done: stage === 'approved' || reviewsDone,
-      current: stage === 'review',
+      current: stage === 'review' && !atGate,
     },
     ...sequence.map((s) => ({
       key: s,
@@ -340,7 +349,7 @@ export function CaseAside({
           : 'Awaiting Draft Agreement'
         : row?.status === 'sent_back'
           ? `Awaiting Changes for ${stepName(s)}`
-          : s === 'sap' || s === 'operation' || /^l\d$/.test(s)
+          : s === 'sap' || s === 'operation' || s === 'evaluation' || s === 'scm' || /^l\d$/.test(s)
             ? `Awaiting ${stepName(s)}`
             : `${stepName(s)} Review in Progress`;
     return { at: row?.enteredAt ?? '', text, by: null, open: true };

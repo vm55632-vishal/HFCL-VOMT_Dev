@@ -84,11 +84,10 @@ interface Note {
 // Standard pipeline order → a progress percentage for the bar.
 const STAGE_PROGRESS: Record<string, number> = {
   draft: 10,
+  evaluation: 20,
+  scm: 30,
   review: 45,
   infosec: 30,
-  l1: 70,
-  l2: 76,
-  l3: 82,
   operation: 88,
   sap: 94,
   approved: 100,
@@ -97,24 +96,22 @@ const STAGE_PROGRESS: Record<string, number> = {
 };
 
 // Review roles that get a queue-scoped ("assigned to me for action") dashboard.
-const STAGE_ROLES = ['infosec', 'fcu', 'operation', 'legal', 'l1', 'l2', 'l3', 'sap'];
+const STAGE_ROLES = ['evaluation', 'scm', 'infosec', 'fcu', 'operation', 'legal', 'sap'];
 const ROLE_LABEL: Record<string, string> = {
+  evaluation: 'Evaluation Card',
+  scm: 'SCM',
   infosec: 'InfoSec',
   fcu: 'FCU',
   operation: 'Operation',
   legal: 'Legal',
-  l1: 'L1',
-  l2: 'L2',
-  l3: 'L3',
   sap: 'SAP confirmation',
 };
 const PIPELINE_LABEL: Record<string, string> = {
+  evaluation: 'Evaluation Card',
+  scm: 'SCM approval',
   fcu: 'FCU',
   infosec: 'InfoSec',
   legal: 'Legal',
-  l1: 'L1 approval',
-  l2: 'L2 approval',
-  l3: 'L3 approval',
   operation: 'Operations',
   sap: 'SAP confirmation',
 };

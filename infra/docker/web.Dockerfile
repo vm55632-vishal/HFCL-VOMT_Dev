@@ -2,7 +2,7 @@
 # Build context is the monorepo root (see docker-compose build.context: ../..).
 
 # ---- builder ----
-FROM node:22-bookworm-slim AS builder
+FROM node:24-bookworm-slim AS builder
 ENV PNPM_HOME=/root/.local/share/pnpm
 ENV PATH="$PNPM_HOME:$PATH"
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -20,7 +20,7 @@ RUN pnpm --filter @vop/shared build \
   && pnpm --filter @vop/web build
 
 # ---- runtime ----
-FROM gcr.io/distroless/nodejs22-debian12:nonroot AS runtime
+FROM gcr.io/distroless/nodejs24-debian12:nonroot AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3001

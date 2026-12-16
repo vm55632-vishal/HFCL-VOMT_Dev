@@ -16,25 +16,23 @@ interface CaseRow {
 }
 
 const STAGE_LABELS: Record<string, string> = {
+  evaluation: 'Evaluation Card',
+  scm: 'SCM Approval and Feedback',
   infosec: 'InfoSec',
   fcu: 'FCU',
   operation: 'Operation',
   legal: 'Legal',
-  l1: 'L1 approval',
-  l2: 'L2 approval',
-  l3: 'L3 approval',
   sap: 'SAP confirmation',
 };
 
 const STAGE_BLURB: Record<string, string> = {
+  evaluation:
+    'Collection agency requests awaiting your evaluation, before the other reviews start.',
+  scm: 'Collection agency requests Evaluation Card has approved, awaiting your approval and feedback.',
   infosec: 'Cases needing IT / network / application / PII access, awaiting your security review.',
   fcu: 'Submitted cases awaiting your fraud-control review.',
-  operation:
-    'Cases whose reviews and approvals are done, awaiting your operations check before SAP.',
+  operation: 'Cases whose reviews are done, awaiting your operations check before SAP.',
   legal: 'Submitted cases awaiting your legal review and agreement drafting.',
-  l1: 'Cases whose reviews are complete, awaiting your L1 approval.',
-  l2: 'Cases awaiting your L2 approval (after L1, where the category uses it).',
-  l3: 'Cases awaiting your L3 approval, the last step before SAP confirmation.',
   sap: 'Cases where every review and approval is complete — confirm them into SAP/ERP.',
 };
 

@@ -9,6 +9,20 @@ import { Card, Field, Group, titleCase, toneOf, type VendorDetailsData } from '.
 import { TEAM_GROUPS } from '../lib/team-structure';
 import {
   ADDRESS_OWNERSHIP_LABELS,
+  AGENCY_FIELD_LABELS as AGENCY,
+  AGENCY_INFRA_COUNTS,
+  AGENCY_INFRA_LABELS,
+  AGENCY_INVEST_LABEL,
+  AGENCY_DCA_FIELDS,
+  AGENCY_DCA_LABELS,
+  AGENCY_PERF_FIELDS,
+  AGENCY_PERF_LABELS,
+  AGENCY_PERF_TITLE,
+  categoryHasAgencyDetails,
+  referencesTitle,
+  AGENCY_REFERENCE_FIELDS,
+  AGENCY_REFERENCE_LABELS,
+  AGENCY_REFERENCES_TITLE,
   CONSTITUTION_LABELS,
   MANAGEMENT,
   PERSON_FIELD_LABELS,
@@ -353,7 +367,10 @@ export default function VendorDetailsModal({
             )}
 
             {data.references && data.references.length > 0 && (
-              <Card title={`References (${data.references.length})`} icon="user">
+              <Card
+                title={`${referencesTitle(data.categoryKey)} (${data.references.length})`}
+                icon="user"
+              >
                 <div style={{ gridColumn: '1 / -1', overflowX: 'auto' }}>
                   <table className="partners__tbl" style={{ minWidth: 800 }}>
                     <thead>
@@ -446,6 +463,94 @@ export default function VendorDetailsModal({
                 />
               ))}
             </Card>
+
+            {categoryHasAgencyDetails(data.categoryKey) && (
+              <Card title="Agency details" icon="briefcase">
+                <Field
+                  label={AGENCY.agencyLoanProducts}
+                  value={data.agencyLoanProducts?.join(', ')}
+                />
+                <Field label={AGENCY.agencyBuckets} value={data.agencyBuckets?.join(', ')} />
+                <Field label={AGENCY.agencyProducts} value={data.agencyProducts?.join(', ')} />
+                <Field label={AGENCY.agencyRelatedParty} value={data.agencyRelatedParty} />
+                <Field label={AGENCY.agencyAppointedFor} value={data.agencyAppointedFor} />
+                <Field
+                  label={AGENCY.agencyAdditional}
+                  value={
+                    data.agencyAdditional ? (data.agencyAdditional === 'yes' ? 'Yes' : 'No') : null
+                  }
+                />
+                <Field label={AGENCY.agencyOtherBusiness} value={data.agencyOtherBusiness} wide />
+                <Field label={AGENCY.agencyTargets} value={data.agencyTargets} wide />
+                <Field label={AGENCY.agencyLocations} value={data.agencyLocations} wide />
+                <Field label={AGENCY.agencyReason} value={data.agencyReason} wide />
+              </Card>
+            )}
+
+            {categoryHasAgencyDetails(data.categoryKey) &&
+              (data.agencyReferences?.length ?? 0) > 0 && (
+                <Card
+                  title={`${AGENCY_REFERENCES_TITLE} (${data.agencyReferences!.length})`}
+                  icon="user"
+                >
+                  <div style={{ gridColumn: '1 / -1', overflowX: 'auto' }}>
+                    <table className="partners__tbl" style={{ minWidth: 800 }}>
+                      <thead>
+                        <tr>
+                          {AGENCY_REFERENCE_FIELDS.map((k) => (
+                            <th key={k}>{AGENCY_REFERENCE_LABELS[k]}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.agencyReferences!.map((r, i) => (
+                          <tr key={i}>
+                            {AGENCY_REFERENCE_FIELDS.map((k) => (
+                              <td key={k}>{r[k]}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              )}
+
+            {categoryHasAgencyDetails(data.categoryKey) && (
+              <Card title="Infrastructure of agency" icon="building">
+                {AGENCY_INFRA_COUNTS.map((k) => (
+                  <Field
+                    key={k}
+                    label={AGENCY_INFRA_LABELS[k]}
+                    value={data[k] == null ? null : String(data[k])}
+                  />
+                ))}
+                <Field label={AGENCY_INVEST_LABEL} value={data.agencyCanInvest} wide />
+              </Card>
+            )}
+
+            {categoryHasAgencyDetails(data.categoryKey) && (
+              <Card title="DCA analysis" icon="search">
+                {AGENCY_DCA_FIELDS.map((k) => (
+                  <Field key={k} label={AGENCY_DCA_LABELS[k]} value={data[k]} wide />
+                ))}
+              </Card>
+            )}
+
+            {categoryHasAgencyDetails(data.categoryKey) && (
+              <Card title={AGENCY_PERF_TITLE} icon="chart">
+                {AGENCY_PERF_FIELDS.map((k) => {
+                  const v = (data as unknown as Record<string, unknown>)[k];
+                  return (
+                    <Field
+                      key={k}
+                      label={AGENCY_PERF_LABELS[k]}
+                      value={v == null ? null : `${String(v)}%`}
+                    />
+                  );
+                })}
+              </Card>
+            )}
           </div>
 
           {/* TAX DETAILS */}
@@ -458,7 +563,21 @@ export default function VendorDetailsModal({
             >
               <Field label="PAN" value={data.pan} mono />
               <Field label="Name as per PAN" value={pan?.name} />
-              <Field label="PAN category" value={pan?.category} title />
+              {pan?.category && <Field label="PAN category" value={pan.category} title />}
+              {r.pan?.nameMatch !== undefined && (
+                <>
+                  <Field label="Name match" value={r.pan.nameMatch ? 'Matched' : 'Not matched'} />
+                  <Field label="Date match" value={r.pan.dobMatch ? 'Matched' : 'Not matched'} />
+                  <Field
+                    label="Verified on"
+                    value={
+                      r.pan.completedAt
+                        ? new Date(r.pan.completedAt).toLocaleString('en-IN')
+                        : undefined
+                    }
+                  />
+                </>
+              )}
               <Field label="PAN–Aadhaar link" value={pan?.aadhaarStatus} badge />
             </Card>
 

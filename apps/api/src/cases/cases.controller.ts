@@ -17,8 +17,6 @@ import {
   PERMISSIONS,
   WORKFLOW_ACTIONS,
   REVIEW_STAGES,
-  isApprovalLevel,
-  type ApprovalLevel,
   type ReviewStage,
   validatePan,
   validateGstin,
@@ -32,10 +30,23 @@ import {
   personFieldRequired,
   categoryIsForeign,
   ADDRESS_OWNERSHIPS,
+  AGENCY_TEXT_MAX,
+  isGateStage,
+  type GateStage,
+  AGENCY_COUNT_MAX,
+  AGENCY_PERF_FIELDS,
+  AGENCY_REFERENCE_FIELDS,
+  AGENCY_REFERENCE_LABELS,
+  AGENCY_REFERENCE_MAX,
+  AGENCY_REFERENCES_MAX,
+  AGENCY_REFERENCES_MIN,
+  type AgencyPerfField,
+  categoryHasAgencyDetails,
 } from '@vop/shared';
 import { CurrentUser, type AuthUser } from '../auth/auth-user';
 import { RequirePermissions } from '../authz/permissions.decorator';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
+import { PanCheckService } from '../verification/pan-check.service';
 import { AgreementService } from '../agreement/agreement.service';
 import { BULK_ACTIONS, CasesService, type CaseCreateInput, type DraftInput } from './cases.service';
 import { TEAM_OVERRIDE_KEYS } from './team-structure.service';
@@ -136,6 +147,23 @@ const draftRcLimitSchema = z
     remarks: optStr(500),
   })
   .strict();
+// DCA performance per bucket: whole-number percentages, all optional.
+const agencyPerfShape = Object.fromEntries(
+  AGENCY_PERF_FIELDS.map((k) => [k, z.number().int().min(0).max(100).optional()]),
+) as Record<AgencyPerfField, z.ZodOptional<z.ZodNumber>>;
+
+// A reference given by the agency. Columns are checked as filled on submit (superRefine).
+const agencyReferenceSchema = z
+  .object(
+    Object.fromEntries(
+      AGENCY_REFERENCE_FIELDS.map((k) => [
+        k,
+        z.string().trim().max(AGENCY_REFERENCE_MAX[k]).optional(),
+      ]),
+    ) as Record<(typeof AGENCY_REFERENCE_FIELDS)[number], z.ZodOptional<z.ZodString>>,
+  )
+  .strict();
+
 const draftSchema = z
   .object({
     categoryKey: z.string().min(1),
@@ -165,6 +193,8 @@ const draftSchema = z
     agreementMode: optStr(10),
     addressOwnership: optStr(10),
     incorporationDate: optStr(10),
+    panHolderName: optStr(200),
+    panDob: optStr(10),
     bankAccount: optStr(30),
     bankName: optStr(200),
     branch: optStr(200),
@@ -191,6 +221,35 @@ const draftSchema = z
     isecAccessNetwork: z.boolean().optional(),
     isecAccessApps: z.boolean().optional(),
     isecAccessPii: z.boolean().optional(),
+    // Agency details (Vendor Collection only; options from the dropdown master, checked on save).
+    agencyLoanProducts: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+    agencyBuckets: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+    agencyProducts: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+    agencyRelatedParty: z.string().trim().max(60).optional(),
+    agencyAppointedFor: z.string().trim().max(60).optional(),
+    agencyAdditional: z.enum(['yes', 'no', '']).optional(),
+    agencyOtherBusiness: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyReason: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyTargets: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyLocations: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    // Infrastructure of the agency (whole numbers).
+    agencyManagers: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyTelecallers: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyCollectors: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyBackOffice: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyComputers: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyPhoneLines: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyFax: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyVehicles: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyCanInvest: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    // DCA analysis (free text).
+    agencyDcaPersonMet: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyDcaStayingSince: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyDcaOwnership: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyDcaPermanentAddress: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyDcaOrgProcess: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    ...agencyPerfShape,
+    agencyReferences: z.array(agencyReferenceSchema).max(AGENCY_REFERENCES_MAX).optional(),
     partners: z.array(draftPartnerSchema).max(50).optional(),
     references: z.array(draftReferenceSchema).max(10).optional(),
     rcLimits: z.array(draftRcLimitSchema).max(20).optional(),
@@ -262,6 +321,9 @@ export const createSchema = z
     signatoryEmail: z.string().email('Enter a valid email address.').optional(),
     signatoryMobile: z.string().trim().max(20).optional(),
     signatoryPan: z.string().optional(),
+    // Checked against the PAN verification when the case is submitted.
+    panHolderName: z.string().max(200).optional(),
+    panDob: z.string().max(10).optional(),
     pan: z.string().optional(),
     gstin: z.string().optional(),
     ifsc: z.string().optional(),
@@ -309,9 +371,68 @@ export const createSchema = z
     isecAccessNetwork: z.boolean(),
     isecAccessApps: z.boolean(),
     isecAccessPii: z.boolean(),
+    // Agency details (Vendor Collection only; options from the dropdown master, checked on save).
+    agencyLoanProducts: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+    agencyBuckets: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+    agencyProducts: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+    agencyRelatedParty: z.string().trim().max(60).optional(),
+    agencyAppointedFor: z.string().trim().max(60).optional(),
+    agencyAdditional: z.enum(['yes', 'no']).optional(),
+    agencyOtherBusiness: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyReason: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyTargets: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyLocations: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    // Infrastructure of the agency (whole numbers).
+    agencyManagers: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyTelecallers: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyCollectors: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyBackOffice: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyComputers: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyPhoneLines: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyFax: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyVehicles: z.number().int().min(0).max(AGENCY_COUNT_MAX).optional(),
+    agencyCanInvest: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    // DCA analysis (free text).
+    agencyDcaPersonMet: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyDcaStayingSince: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyDcaOwnership: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyDcaPermanentAddress: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    agencyDcaOrgProcess: z.string().trim().max(AGENCY_TEXT_MAX).optional(),
+    ...agencyPerfShape,
+    agencyReferences: z.array(agencyReferenceSchema).max(AGENCY_REFERENCES_MAX).optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
+    // Agency details: the related-party question is required for a collection agency.
+    if (categoryHasAgencyDetails(v.categoryKey) && !v.agencyRelatedParty) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['agencyRelatedParty'],
+        message: 'Answer whether the agency is related to Hero FinCorp or any Hero group company.',
+      });
+    }
+    // References given by the agency: required for a collection agency, every column filled.
+    if (categoryHasAgencyDetails(v.categoryKey)) {
+      const rows = v.agencyReferences ?? [];
+      if (rows.length < AGENCY_REFERENCES_MIN) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['agencyReferences'],
+          message: 'Add at least one reference given by the agency.',
+        });
+      }
+      rows.forEach((r, i) => {
+        for (const k of AGENCY_REFERENCE_FIELDS) {
+          if (!r[k]) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['agencyReferences', i, k],
+              message: `Reference given by agency ${i + 1}: enter the ${AGENCY_REFERENCE_LABELS[k].toLowerCase()}.`,
+            });
+          }
+        }
+      });
+    }
     // Server-side format validation for statutory identifiers (defence in depth; the UI also checks).
     if (v.pan && !validatePan(v.pan).valid) {
       ctx.addIssue({
@@ -530,6 +651,7 @@ export class CasesController {
   constructor(
     private readonly cases: CasesService,
     private readonly agreements: AgreementService,
+    private readonly panChecks: PanCheckService,
   ) {}
 
   @Post()
@@ -637,11 +759,13 @@ export class CasesController {
   @Patch(':id')
   @RequirePermissions(PERMISSIONS.VendorEdit)
   @ApiOperation({ summary: 'Edit and resubmit an own draft case (proposer)' })
-  update(
+  async update(
     @CurrentUser() actor: AuthUser,
     @Param('id') id: string,
     @Body(new ZodValidationPipe(createSchema)) body: CaseCreateInput,
   ) {
+    // The form shows the status, but the server decides: PAN, name and date verified together.
+    await this.panChecks.assertForSubmit(id, body, categoryIsForeign(body.categoryKey));
     return this.cases.updateDraft(actor, id, body);
   }
 
@@ -670,7 +794,7 @@ export class CasesController {
   @RequirePermissions(PERMISSIONS.WorkflowStageApprove)
   @ApiOperation({
     summary:
-      'Stage decision (InfoSec/FCU/Operation/Legal, or approval level l1/l2/l3): approve/reject/sendback',
+      'Stage decision (Evaluation Card, SCM, InfoSec, FCU, Operation or Legal): approve/reject/sendback',
   })
   async stageDecision(
     @CurrentUser() actor: AuthUser,
@@ -678,13 +802,13 @@ export class CasesController {
     @Param('stage') stage: string,
     @Body(new ZodValidationPipe(stageDecisionSchema)) body: z.infer<typeof stageDecisionSchema>,
   ) {
-    if (!REVIEW_STAGES.includes(stage as ReviewStage) && !isApprovalLevel(stage)) {
+    if (!REVIEW_STAGES.includes(stage as ReviewStage) && !isGateStage(stage)) {
       throw new BadRequestException('Unknown review stage.');
     }
     const result = await this.cases.stageDecision(
       actor,
       id,
-      stage as ReviewStage | ApprovalLevel,
+      stage as ReviewStage | GateStage,
       body.decision,
       body.note,
       {
