@@ -27,7 +27,7 @@ export interface DashboardStats {
 
 const CLOSED = ['approved', 'rejected', 'cancelled'];
 const WEEKS = 8;
-const SEQUENTIAL = ['operation', 'sap'];
+const SEQUENTIAL = ['operation', 'ey', 'ncm', 'legal', 'sap'];
 /** Collection agencies pass these gates (the case's stage) before the parallel reviews. */
 const GATES: readonly string[] = GATE_STAGES;
 

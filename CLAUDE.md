@@ -147,7 +147,8 @@ Build on the existing stack for now. AWS-specific controls (WAF, EKS, CloudTrail
   related to Hero group (required), appointed for, additional/replacement, free-text reason,
   targets, locations, other business). Columns `case_general.agency_*` (`sql/0020`). Dropdown
   options live in `dropdown_option` (lists named in `packages/shared/src/agency.ts`), managed at
-  `/admin/dropdowns` (`settings:manage`, audited). Values are never renamed or deleted: retire an
+  `/admin/dropdowns` (`settings:manage`, audited). The business's values (Product_Loan, Bucket, Product,
+  AGENCY_APPOINTED) are loaded by `sql/0029`, which deactivates the earlier sample values. Values are never renamed or deleted: retire an
   option by deactivating it. A second card, "Infrastructure of agency" (`sql/0021`), records
   manpower (managers, telecallers, collectors, back office), computers, telephone lines, fax and
   vehicles as whole numbers, plus whether the agency can invest further in our systems. A third card, "DCA analysis" (`sql/0022`),
@@ -157,25 +158,49 @@ Build on the existing stack for now. AWS-specific controls (WAF, EKS, CloudTrail
   efficiency, settlement and turnover rates by bucket 1-2, 3-6, 6-12 and 12+. After Agency details, a
   required grid "Reference given by agency", in its own case-owned table `case_agency_reference` (`sql/0024`):
   at least one row of name, occupation, company name, phone no. and feedback, all filled. Its
-  trail keys are `ar.<n>.<field>`. Trade references are titled "Agency References" for these cases. The server checks every value against the master
+  trail keys are `ar.<n>.<field>`. These cases have no trade references (the form hides them, the server stores none and does
+  not require two). The intake form has 5 steps: Management & references was merged into Questionnaire. The server checks every value against the master
   (`DropdownsService.assertAgency`); a resubmitted case may keep a retired value.
 
 - **Evaluation Card (Vendor Collection only):** on submit a `vendor_collection` case goes only to
   Evaluation Card (`case.stage = 'evaluation'`, table `case_evaluation`, `sql/0025`; role
   `evaluation`, per company). The approver opens `/cases/new?id=…&view=evaluation`, the read-only
   Review & submit view, and either approves (the case goes to SCM) or sends it back with a
-  required remark (no reject). On resubmit it returns to Evaluation Card. `categoryHasEvaluation`
+  required remark (no reject). Approve sends it to SCM. On resubmit it returns to Evaluation Card. `categoryHasEvaluation`
   in `packages/shared/src/stages.ts`. Demo login: `node apps/api/scripts/create-evaluator.cjs`
   (`evaluation@vop.local`). Proof: `corepack pnpm --filter @vop/api check:evaluation`.
 
 - **SCM Approval and Feedback (Vendor Collection only):** runs after Evaluation Card approves and
-  before the parallel reviews (`case.stage = 'scm'`, table `case_scm`, `sql/0027`; role `scm`, per
-  company). Same read-only view (`view=scm`). Approve (the parallel reviews open) or reject (the case
-  closes); both need a remark, and there is no send-back. Both gates share `gateDecision` in
+  before RCM (`case.stage = 'scm'`, table `case_scm`, `sql/0027`; role `scm`, per
+  company). Its page (`view=scm`) shows only a summary, the remark box and the two decisions; "View
+  case details" opens the full read-only request. Approve (the case goes to RCM) or send back
+  (the proposer's resubmission returns straight to SCM, not to Evaluation Card); both need a remark,
+  and there is no reject. The gates share `gateDecision` in
   `cases.service.ts` and `GATE_STAGES` in `stages.ts`; the case response lists them in `gateStages`.
   Reopening a case closed at a gate returns it to that gate. Cases Evaluation Card approved before
   SCM existed have no `case_scm` row and skip it. Demo login: `node apps/api/scripts/create-scm.cjs`
-  (`scm@vop.local`). Proof: `check:evaluation` covers both gates.
+  (`scm@vop.local`). Proof: `check:evaluation` covers all three gates.
+
+- **RCM Approval (Vendor Collection only):** the third gate, after SCM and before the parallel
+  reviews (`case.stage = 'rcm'`, table `case_rcm`, `sql/0030`; role `rcm`, per company). It works
+  exactly like SCM (`view=rcm`, a remark for both decisions, send back returns straight to RCM, no
+  reject). Approve opens the parallel reviews. Gate order is generic: `GATE_STAGES`, `nextGate` and
+  `gatesOf` in `stages.ts`; a case SCM approved before RCM existed has no `case_rcm` row and skips
+  it. Demo login: `node apps/api/scripts/create-rcm.cjs` (`rcm@vop.local`).
+
+- **Collection agency order after RCM (no Legal in parallel):** FCU DD (with InfoSec in parallel
+  when flagged), then the steps EY DD, NCM Approval, Legal, then SAP; no Operation.
+  `activeReviewStages(..., agency)` and `stageSequence(foreign, agency)` in `stages.ts`; a stage
+  is a step if it is in the case's own sequence, so Legal is a step only for agencies.
+  - **EY DD** (`case.stage = 'ey'`, table `case_ey`, `sql/0031`; role `ey`): uploads the EY report
+    (`ey_dd_report`, malware-scanned) on the case page, then approves (needs the report), sends
+    back or rejects.
+  - **NCM Approval** (`case.stage = 'ncm'`, table `case_ncm`; role `ncm`): the SCM/RCM short page
+    (`view=ncm`), remark for both, no reject (`REMARK_ONLY_STAGES`).
+  - **Legal** as a step: opens `awaiting_draft` when the agreement is signed manually and no draft
+    was sent yet; its queue takes `stage in (review, legal)`.
+  - Send-backs return straight to the step. Demo logins: `node apps/api/scripts/create-ey-ncm.cjs`
+    (`ey@vop.local`, `ncm@vop.local`). Proof: `check:evaluation` walks the whole flow.
 
 - **PAN verification (IDfy, async):** the PAN is verified together with the holder's name and date
   of birth / incorporation, only on the Verify PAN button. `POST /verification/pan` starts the check
@@ -189,7 +214,7 @@ Build on the existing stack for now. AWS-specific controls (WAF, EKS, CloudTrail
   Proof: `corepack pnpm --filter @vop/api check:pan` (fake IDfy server).
 
 - **Operation runs before SAP, not in parallel:** the parallel reviews are InfoSec (if flagged), FCU
-  and Legal. Then the case runs its sequential steps (`stageSequence` in
+  and Legal (collection agencies differ, see above). Then the case runs its sequential steps (`stageSequence` in
   `packages/shared/src/stages.ts`): Operation (`case.stage = 'operation'`),
   then SAP. Foreign vendors skip FCU and Operation.
 

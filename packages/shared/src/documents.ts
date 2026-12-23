@@ -6,6 +6,7 @@ export const DOCUMENT_SOURCES = [
   'infosec_review',
   'operation_review',
   'legal_review',
+  'ey_review',
   'sap_review',
   'approval',
 ] as const;
@@ -18,6 +19,7 @@ export const DOCUMENT_SOURCE_LABELS: Record<DocumentSource, string> = {
   infosec_review: 'InfoSec review',
   operation_review: 'Operations review',
   legal_review: 'Legal review',
+  ey_review: 'EY DD',
   sap_review: 'SAP confirmation',
   approval: 'Approval',
 };
@@ -32,6 +34,7 @@ export const isDocumentSource = (v: unknown): v is DocumentSource =>
 export function documentSourceFor(docType: string, source?: string | null): DocumentSource {
   if (isDocumentSource(source)) return source;
   if (docType.startsWith('fcu_')) return 'fcu_review';
+  if (docType.startsWith('ey_')) return 'ey_review';
   if (docType.endsWith('_photo')) return 'vendor_form';
   return 'case_files';
 }
@@ -55,6 +58,7 @@ const DOC_TYPE_LABELS: Record<string, string> = {
   tax_residency_certificate: 'Tax residency certificate',
   related_party_declaration: 'Related-party declaration',
   fcu_dd_report: 'FCU due-diligence report',
+  ey_dd_report: 'EY due-diligence report',
   fcu_residential_proof: 'Residential address check proof',
   fcu_office_proof: 'Office address check proof',
   karta_photo: 'Photograph of the Karta',

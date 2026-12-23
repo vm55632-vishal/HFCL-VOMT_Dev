@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { DRAFT_AGREEMENT_DOC_TYPE, vendorDisplayName } from '@vop/shared';
+import { DRAFT_AGREEMENT_DOC_TYPE, GATE_STAGES, isGateStage, vendorDisplayName } from '@vop/shared';
 import { apiFetch, apiUpload, ApiError, API_BASE } from '../../../lib/api';
 import { SkeletonLines } from '../../../components/Skeleton';
 import ParallelReview from '../../../components/ParallelReview';
@@ -11,6 +11,7 @@ import VendorDetailsModal from '../../../components/VendorDetailsModal';
 import CaseFiles, { type CaseFile } from '../../../components/CaseFiles';
 import FcuAutomatedChecks from '../../../components/FcuAutomatedChecks';
 import FcuFindings, {
+  FileList,
   emptyFcuForm,
   fcuPayload as buildFcuPayload,
   fcuProgress,
@@ -21,7 +22,7 @@ import FcuFindings, {
 import DocLink from '../../../components/DocLink';
 import DraftAgreementTask from '../../../components/DraftAgreementTask';
 import AgreementExecution, { type AgreementView } from '../../../components/AgreementExecution';
-import { CaseAside, CaseHero, CaseSteps, caseStatus } from '../../../components/CaseOverview';
+import { CaseHero, CaseSteps, caseStatus } from '../../../components/CaseOverview';
 import CaseAuditTrail from '../../../components/CaseAuditTrail';
 import DecisionDialog from '../../../components/DecisionDialog';
 import { DeleteFileDialog } from '../../../components/ConfirmDialog';
@@ -138,8 +139,9 @@ const FCU_SECTIONS: readonly NavSection[] = [
 const NEEDS_NOTE = new Set(['return', 'reject', 'hold', 'reopen']);
 
 // The proposer / full case view is organised into tabs.
-type CaseTab = 'overview' | 'files' | 'audit';
+type CaseTab = 'action' | 'overview' | 'files' | 'audit';
 const CASE_TABS: { id: CaseTab; label: string; icon: string }[] = [
+  { id: 'action', label: 'Action Required', icon: 'bolt' },
   { id: 'overview', label: 'Overview', icon: 'grid' },
   { id: 'files', label: 'Files', icon: 'doc' },
   { id: 'audit', label: 'Audit Trail', icon: 'clock' },
@@ -257,6 +259,8 @@ export default function CaseDetail() {
     if (!c || !meId || meId !== c.createdById) return;
     const hasSentBack = [
       'evaluation',
+      'scm',
+      'rcm',
       ...(c.reviewStages ?? []),
       ...(c.sequentialStages ?? []),
     ].some((s) => c.stages?.[s]?.status === 'sent_back');
@@ -265,10 +269,10 @@ export default function CaseDetail() {
     }
   }, [c, meId, router]);
 
-  // The Evaluation Card and SCM approvers review a collection agency request on the same read-only
-  // page the proposer saw at "Review & submit", where they give their decision.
+  // The Evaluation Card, SCM, RCM and NCM approvers decide on a collection agency request on the
+  // read-only "Review & submit" page (SCM, RCM and NCM see the details only on request).
   useEffect(() => {
-    if (!c || !['evaluation', 'scm'].includes(c.stage) || !roles.includes(c.stage)) return;
+    if (!c || !(isGateStage(c.stage) || c.stage === 'ncm') || !roles.includes(c.stage)) return;
     if (c.stages?.[c.stage]?.status === 'pending') {
       router.replace(`/cases/new?id=${c.id}&view=${c.stage}`);
     }
@@ -392,9 +396,11 @@ export default function CaseDetail() {
     fcu: 'FCU',
     operation: 'Operation',
     legal: 'Legal',
+    ey: 'EY DD',
+    ncm: 'NCM Approval',
     sap: 'SAP confirmation',
   };
-  const REVIEW_ROLES = ['infosec', 'fcu', 'operation', 'legal'];
+  const REVIEW_ROLES = ['infosec', 'fcu', 'operation', 'legal', 'ey', 'ncm'];
   const sequentialStages = c.sequentialStages ?? [];
   // The one stage this viewer owns and which is awaiting them: a parallel review, or the
   // sequential step (Operation) the case is currently on.
@@ -602,15 +608,19 @@ export default function CaseDetail() {
           {vendorCard}
 
           {/* Operation reads this in the review workflow below. */}
-          {!isStepReviewer && c.stages?.scm?.remark && (
-            <Card title="SCM feedback" icon="comment">
-              <Field
-                label={`Remark${c.stages.scm.actionedByName ? ` by ${c.stages.scm.actionedByName}` : ''}`}
-                value={c.stages.scm.remark}
-                wide
-              />
-            </Card>
-          )}
+          {!isStepReviewer &&
+            (['scm', 'rcm'] as const).map((g) => {
+              const row = c.stages?.[g];
+              return row?.remark ? (
+                <Card key={g} title={`${g.toUpperCase()} feedback`} icon="comment">
+                  <Field
+                    label={`Remark${row.actionedByName ? ` by ${row.actionedByName}` : ''}`}
+                    value={row.remark}
+                    wide
+                  />
+                </Card>
+              ) : null;
+            })}
 
           {isStepReviewer && (
             <ParallelReview
@@ -665,6 +675,32 @@ export default function CaseDetail() {
                 />
               </section>
             </>
+          )}
+
+          {myStage === 'ey' && (
+            <section className="vdm__card rv-card--form">
+              <h3 className="vdm__cardtitle">
+                <span className="vdm__ico">
+                  <Icon name="doc" size={16} />
+                </span>
+                EY due-diligence report
+              </h3>
+              <div className="rv-sub">
+                <h4>EY report</h4>
+                <span className="rv-tag rv-tag--req">Required to approve</span>
+              </div>
+              <FileList
+                caseId={c.id}
+                files={docs.filter((d) => d.docType === 'ey_dd_report' && d.status === 'CLEAN')}
+                onRemove={setDeleting}
+              />
+              <Dropzone
+                accept=".pdf,.jpg,.jpeg,.png"
+                busy={uploading}
+                hint="PDF, JPG or PNG · one or more files · malware-scanned on upload"
+                onFiles={(files) => void uploadDoc(files, 'ey_dd_report', 'ey_review')}
+              />
+            </section>
           )}
 
           {myStage === 'legal' && (
@@ -903,9 +939,12 @@ export default function CaseDetail() {
 
   const terminal = c.stage === 'approved' || c.stage === 'rejected' || c.stage === 'cancelled';
   const reviewStages = c.reviewStages ?? [];
-  // Parallel review is driven by the per-stage review screens, so the sequential workflow buttons
-  // are only relevant for a legacy/sequential case (not in the review/sap/draft phases).
-  const parallelPhase = ['review', 'sap', 'draft', ...sequentialStages].includes(c.stage);
+  // Every current stage is decided on its own review screen (Evaluation Card, SCM, the parallel
+  // reviews, Operation, SAP), so the old workflow buttons (advance / return / reject / hold) only
+  // belong to a case still on a stage of the old sequential workflow.
+  const parallelPhase = ['review', 'sap', 'draft', ...GATE_STAGES, ...sequentialStages].includes(
+    c.stage,
+  );
   const actions = parallelPhase
     ? []
     : terminal
@@ -917,9 +956,11 @@ export default function CaseDetail() {
         : ['advance', 'return', 'reject', 'hold'];
   const isOwner = meId !== '' && (meId === c.createdById || meId === c.onBehalfOfId);
   // Agreement signed manually: Legal waits for the proposer to send the draft agreement.
-  const draftAgreementDue = c.stage === 'review' && c.stages?.legal?.status === 'awaiting_draft';
+  // Legal reviews in parallel (`review`), or as a step of its own for a collection agency.
+  const draftAgreementDue =
+    (c.stage === 'review' || c.stage === 'legal') && c.stages?.legal?.status === 'awaiting_draft';
   // Stages that a reviewer sent back to the proposer (they need to edit & resubmit those).
-  const sentBackStages = ['evaluation', ...reviewStages, ...sequentialStages].filter(
+  const sentBackStages = [...GATE_STAGES, ...reviewStages, ...sequentialStages].filter(
     (s) => c.stages?.[s]?.status === 'sent_back',
   );
   const sentBack = sentBackStages.length > 0;
@@ -928,24 +969,14 @@ export default function CaseDetail() {
     .find((a) => /_sendback$|^return$|infosec_returned/.test(a.action));
   const canEditDraft = isOwner && (c.stage === 'draft' || sentBack);
 
-  // Where the case is waiting now, for the timeline and the facts beside the page.
-  // A collection agency waits at Evaluation Card (or for the proposer's changes it asked for), then
-  // at SCM, before the reviews open.
-  const atGate = (c.gateStages ?? []).find((g) => c.stages?.[g]?.status !== 'approved');
-  const openStages = terminal
-    ? []
-    : atGate
-      ? [atGate]
-      : c.stage === 'review'
-        ? reviewStages.filter(
-            (s) => !['approved', 'rejected'].includes(c.stages?.[s]?.status ?? ''),
-          )
-        : sequentialStages.includes(c.stage) || c.stage === 'sap'
-          ? [c.stage]
-          : [];
-  const goTo = (elementId: string) =>
-    document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  // The one thing this proposer has to do next, if any.
+  // The one thing this proposer has to do next, if any. It lives on the Action Required tab, which
+  // is highlighted while there is something to do and greyed out otherwise.
+  const goTo = (elementId: string) => {
+    setTab('overview');
+    requestAnimationFrame(() =>
+      document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+    );
+  };
   const signedDue = isOwner && agreementState?.status === 'awaiting_upload';
   const linkDue = isOwner && !!agreementState?.canRetrigger;
   const task = canEditDraft
@@ -960,7 +991,7 @@ export default function CaseDetail() {
           text:
             c.stages?.legal?.decision === 'correction'
               ? 'Legal asked for a correction. Upload the corrected draft and send it again.'
-              : 'Upload draft vendor agreement and send it to Legal.',
+              : 'Upload the draft vendor agreement and send it to Legal.',
           button: 'Upload Agreement',
           icon: 'cloudUp',
           onClick: () => goTo('draft-agreement'),
@@ -980,6 +1011,8 @@ export default function CaseDetail() {
               onClick: () => goTo('agreement'),
             }
           : null;
+  // Nothing to do any more (e.g. just done): leave the greyed-out tab.
+  const shownTab: CaseTab = tab === 'action' && !task ? 'overview' : tab;
 
   return (
     <main className="wrap casev">
@@ -1053,7 +1086,7 @@ export default function CaseDetail() {
         </p>
       )}
 
-      <div className={`casev__grid${tab === 'overview' ? '' : ' casev__grid--full'}`}>
+      <div className="casev__grid">
         <div className="casev__main">
           <CaseSteps
             stage={c.stage}
@@ -1065,20 +1098,27 @@ export default function CaseDetail() {
           <div className="tabs" role="tablist" aria-label="Case sections">
             {CASE_TABS.map((t) => {
               const count = t.id === 'files' ? docs.length : undefined;
+              const isAction = t.id === 'action';
+              const idle = isAction && !task;
               return (
                 <button
                   key={t.id}
                   type="button"
                   role="tab"
                   id={`casetab-${t.id}`}
-                  aria-selected={tab === t.id}
+                  aria-selected={shownTab === t.id}
                   aria-controls={`casepanel-${t.id}`}
-                  className={`tab${tab === t.id ? ' is-active' : ''}`}
+                  aria-disabled={idle || undefined}
+                  disabled={idle}
+                  className={`tab${shownTab === t.id ? ' is-active' : ''}${
+                    isAction ? (idle ? ' tab--idle' : ' tab--due') : ''
+                  }`}
                   onClick={() => setTab(t.id)}
                 >
                   <Icon name={t.icon} size={16} />
                   {t.label}
                   {count != null && <span className="tab__count">{count}</span>}
+                  {isAction && <span className="tab__count">{idle ? 'None' : '1'}</span>}
                 </button>
               );
             })}
@@ -1086,9 +1126,32 @@ export default function CaseDetail() {
 
           <div
             role="tabpanel"
+            id="casepanel-action"
+            aria-labelledby="casetab-action"
+            hidden={shownTab !== 'action'}
+          >
+            {task && (
+              <section className="card case-task">
+                <span className="case-task__icon" aria-hidden="true">
+                  <Icon name="bolt" size={22} />
+                </span>
+                <div className="case-task__body">
+                  <h2>Action Required</h2>
+                  <p>{task.text}</p>
+                </div>
+                <button type="button" className="btn" onClick={task.onClick}>
+                  <Icon name={task.icon} size={18} />
+                  {task.button}
+                </button>
+              </section>
+            )}
+          </div>
+
+          <div
+            role="tabpanel"
             id="casepanel-overview"
             aria-labelledby="casetab-overview"
-            hidden={tab !== 'overview'}
+            hidden={shownTab !== 'overview'}
           >
             {(c.stage === 'review' ||
               sequentialStages.includes(c.stage) ||
@@ -1180,17 +1243,6 @@ export default function CaseDetail() {
             <CaseAuditTrail caseId={c.id} active={tab === 'audit'} />
           </div>
         </div>
-        {tab === 'overview' && (
-          <CaseAside
-            task={task}
-            activity={c.activity}
-            stages={c.stages ?? {}}
-            stage={c.stage}
-            openStages={openStages}
-            dueAt={terminal ? null : c.dueAt}
-            onViewAll={() => setTab('audit')}
-          />
-        )}
       </div>
     </main>
   );

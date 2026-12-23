@@ -163,15 +163,6 @@
 }
 
 /* ------------------------------------------------------------------ layout */
-.casev__grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  align-items: start;
-  gap: 18px;
-}
-.casev__grid--full {
-  grid-template-columns: minmax(0, 1fr);
-}
 .casev__main {
   min-width: 0;
 }
@@ -294,6 +285,66 @@
   border-color: var(--brand-primary);
   background: var(--brand-primary);
   color: var(--brand-on-primary);
+}
+/* Action Required: highlighted while the proposer has something to do, greyed out otherwise. */
+.casev .tab--due:not(.is-active) {
+  border-color: var(--brand-secondary);
+  background: var(--brand-secondary-quiet);
+  color: var(--brand-secondary);
+}
+.casev .tab--due .tab__count {
+  background: var(--brand-secondary);
+  color: #fff;
+}
+.casev .tab--idle,
+.casev .tab--idle:hover {
+  background: var(--elevated);
+  color: var(--muted);
+  border-style: dashed;
+  opacity: 0.75;
+  cursor: not-allowed;
+}
+.case-task {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 20px;
+  border: 1px solid var(--brand-secondary);
+  background: var(--brand-secondary-quiet);
+}
+.case-task__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--brand-secondary);
+  color: #fff;
+}
+.case-task__body {
+  flex: 1;
+  min-width: 0;
+}
+.case-task__body h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
+  color: var(--heading);
+}
+.case-task__body p {
+  margin: 0;
+  color: var(--text);
+}
+.case-task .btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 639px) {
+  .case-task {
+    flex-wrap: wrap;
+  }
 }
 .casev .tab.is-active .tab__count {
   background: var(--brand-sidebar-active);
@@ -502,7 +553,6 @@
   transform: none;
 }
 .rwf__more:focus-visible,
-.caside__all:focus-visible,
 .dat__guide:focus-visible,
 .upl__btn:focus-visible {
   outline: 2px solid var(--ring);
@@ -735,154 +785,7 @@
   background: color-mix(in srgb, var(--danger) 18%, #fff);
 }
 
-/* ------------------------------------------------------------- side column */
-.caside {
-  display: grid;
-  gap: 14px;
-}
-.caside__card {
-  padding: 16px 18px;
-  border: 1px solid var(--border-soft);
-  border-radius: 16px;
-  background: var(--panel);
-  box-shadow: var(--shadow);
-}
-.caside h2 {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0;
-  font-size: 1.05rem;
-}
-.caside h2 svg {
-  flex: none;
-}
-.caside__task {
-  border-color: var(--brand-primary-soft);
-  background: linear-gradient(150deg, var(--brand-tint-deep), var(--brand-tint));
-}
-.caside__task h2 svg {
-  color: var(--ok);
-  fill: var(--brand-sidebar-active);
-}
-.caside__task p {
-  margin: 8px 0 14px;
-  color: var(--heading);
-  line-height: 1.5;
-}
-.caside__task .btn {
-  width: 100%;
-}
-.caside__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.caside__all {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px;
-  border: 0;
-  background: none;
-  color: var(--ok);
-  font: inherit;
-  font-size: 0.86rem;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.caside__all:hover {
-  text-decoration: underline;
-}
-.ctl {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.ctl li {
-  position: relative;
-  display: grid;
-  padding: 0 0 16px 34px;
-}
-.ctl li:last-child {
-  padding-bottom: 0;
-}
-.ctl li:not(:last-child)::before {
-  content: '';
-  position: absolute;
-  top: 22px;
-  bottom: 0;
-  left: 10px;
-  width: 2px;
-  background: color-mix(in srgb, var(--ok) 30%, var(--panel));
-}
-.ctl__dot {
-  position: absolute;
-  top: 0;
-  left: 0;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--ok);
-  color: #fff;
-}
-.ctl .is-open .ctl__dot {
-  background: var(--panel);
-  color: #1d5fd1;
-}
-.ctl strong {
-  color: var(--heading);
-  font-weight: 600;
-}
-.ctl small {
-  color: var(--muted);
-  font-size: 0.84rem;
-}
-.caside__info {
-  background: linear-gradient(150deg, var(--brand-tint), var(--panel));
-}
-.caside__info h2 svg {
-  color: var(--ok);
-}
-.caside__info dl {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px 16px;
-  margin: 12px 0 0;
-  font-size: 0.88rem;
-}
-.caside__info dt {
-  color: var(--heading);
-  font-weight: 600;
-}
-.caside__info dd {
-  margin: 0;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
 /* -------------------------------------------------------------- responsive */
-@media (max-width: 1200px) {
-  .casev__grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .caside {
-    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
-    align-items: start;
-  }
-  /* What the proposer has to do comes before everything else. */
-  .caside:has(.caside__task) {
-    display: contents;
-  }
-  .caside__task {
-    order: -1;
-  }
-}
 @media (max-width: 1023px) {
   .chero {
     margin: -14px -14px 14px;
@@ -1018,4 +921,20 @@
 /* The form's step journey (Draft request -> ... -> Review & submit). */
 .fsteps {
   margin-top: 4px;
+}
+
+/* Evaluation Card: its decision buttons on the right of the vendor card. */
+.rv2-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-left: auto;
+}
+@media (max-width: 639px) {
+  .rv2-hero {
+    flex-wrap: wrap;
+  }
+  .rv2-hero__actions {
+    margin-left: 0;
+  }
 }

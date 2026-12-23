@@ -18,6 +18,9 @@ interface CaseRow {
 const STAGE_LABELS: Record<string, string> = {
   evaluation: 'Evaluation Card',
   scm: 'SCM Approval and Feedback',
+  rcm: 'RCM Approval',
+  ey: 'EY DD',
+  ncm: 'NCM Approval',
   infosec: 'InfoSec',
   fcu: 'FCU',
   operation: 'Operation',
@@ -29,6 +32,9 @@ const STAGE_BLURB: Record<string, string> = {
   evaluation:
     'Collection agency requests awaiting your evaluation, before the other reviews start.',
   scm: 'Collection agency requests Evaluation Card has approved, awaiting your approval and feedback.',
+  rcm: 'Collection agency requests SCM has approved, awaiting your approval.',
+  ey: 'Collection agency requests FCU DD has cleared, awaiting your EY due diligence and report.',
+  ncm: 'Collection agency requests EY DD has approved, awaiting your approval.',
   infosec: 'Cases needing IT / network / application / PII access, awaiting your security review.',
   fcu: 'Submitted cases awaiting your fraud-control review.',
   operation: 'Cases whose reviews are done, awaiting your operations check before SAP.',

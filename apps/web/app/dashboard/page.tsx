@@ -85,8 +85,12 @@ interface Note {
 const STAGE_PROGRESS: Record<string, number> = {
   draft: 10,
   evaluation: 20,
-  scm: 30,
+  scm: 27,
+  rcm: 34,
   review: 45,
+  ey: 60,
+  ncm: 70,
+  legal: 80,
   infosec: 30,
   operation: 88,
   sap: 94,
@@ -96,10 +100,24 @@ const STAGE_PROGRESS: Record<string, number> = {
 };
 
 // Review roles that get a queue-scoped ("assigned to me for action") dashboard.
-const STAGE_ROLES = ['evaluation', 'scm', 'infosec', 'fcu', 'operation', 'legal', 'sap'];
+const STAGE_ROLES = [
+  'evaluation',
+  'scm',
+  'rcm',
+  'ey',
+  'ncm',
+  'infosec',
+  'fcu',
+  'operation',
+  'legal',
+  'sap',
+];
 const ROLE_LABEL: Record<string, string> = {
   evaluation: 'Evaluation Card',
   scm: 'SCM',
+  rcm: 'RCM',
+  ey: 'EY DD',
+  ncm: 'NCM',
   infosec: 'InfoSec',
   fcu: 'FCU',
   operation: 'Operation',
@@ -109,6 +127,9 @@ const ROLE_LABEL: Record<string, string> = {
 const PIPELINE_LABEL: Record<string, string> = {
   evaluation: 'Evaluation Card',
   scm: 'SCM approval',
+  rcm: 'RCM approval',
+  ey: 'EY DD',
+  ncm: 'NCM approval',
   fcu: 'FCU',
   infosec: 'InfoSec',
   legal: 'Legal',

@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useState, type CSSProperties, type ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './icons';
 
 export interface StageRow {
@@ -17,6 +17,9 @@ export interface StageRow {
 const LABELS: Record<string, string> = {
   evaluation: 'Evaluation Card',
   scm: 'SCM Approval',
+  rcm: 'RCM Approval',
+  ey: 'EY DD',
+  ncm: 'NCM Approval',
   infosec: 'InfoSec',
   fcu: 'FCU',
   operation: 'Operation',
@@ -56,6 +59,9 @@ function fmt(dt: string | null | undefined): string | null {
 const STAGE_ICONS: Record<string, string> = {
   evaluation: 'list',
   scm: 'comment',
+  rcm: 'comment',
+  ey: 'search',
+  ncm: 'comment',
   infosec: 'lock',
   fcu: 'shield',
   legal: 'scales',
@@ -81,6 +87,8 @@ function reviewText(stage: string, row: StageRow | null | undefined): string {
         : 'Draft agreement is required';
     default:
       if (stage === 'scm') return 'Awaiting the SCM approver';
+      if (stage === 'rcm') return 'Awaiting the RCM approver';
+      if (stage === 'ncm') return 'Awaiting the NCM approver';
       return `Review is in progress by ${team} team`;
   }
 }
@@ -101,7 +109,7 @@ export default function ParallelReview({
   sequentialStages?: string[];
   onConfirmSap?: () => void;
   canConfirmSap?: boolean;
-  /** A collection agency passes these first (Evaluation Card, then SCM); then the reviews open. */
+  /** A collection agency passes these first (Evaluation Card, SCM, RCM); the reviews wait for them. Not drawn here. */
   gates?: string[];
 }) {
   const active = reviewStages.filter((s) => LABELS[s] && !gates.includes(s));
@@ -168,31 +176,8 @@ export default function ParallelReview({
       </div>
 
       {/* More than five cards don't fit in one row: the later steps get a row of their own. */}
-      <div
-        className={`rwf__flow${
-          total + sequentialStages.length + gates.length > 4 ? ' rwf__flow--rows' : ''
-        }`}
-      >
-        {gates.map((g, i) => (
-          <Fragment key={g}>
-            <div className="rwf__next rwf__first">
-              <ReviewCard
-                stage={g}
-                row={stages[g]}
-                waitingFor={
-                  gates.indexOf(atGate ?? '') < i && atGate
-                    ? closed
-                      ? 'closed'
-                      : LABELS[gates[i - 1]!]
-                    : undefined
-                }
-              />
-            </div>
-            <span className="rwf__arrow" aria-hidden="true">
-              <Icon name="arrow" size={20} />
-            </span>
-          </Fragment>
-        ))}
+      <div className={`rwf__flow${total + sequentialStages.length > 4 ? ' rwf__flow--rows' : ''}`}>
+        {/* Evaluation Card, SCM and RCM are steps of their own in the progress bar above, not reviews. */}
         <div
           className={`rwf__parallel${total > 1 ? ' rwf__parallel--many' : ''}`}
           style={{ '--n': Math.max(1, total) } as CSSProperties}
@@ -298,8 +283,8 @@ function ReviewCard({
   /** Not open yet: the step it waits for, or `closed` when the case ended before it. */
   waitingFor?: string;
 }) {
-  // SCM's feedback is meant to be read, so its card starts open once there is some.
-  const [open, setOpen] = useState(stage === 'scm' && !!row?.remark);
+  // SCM's and RCM's feedback is meant to be read, so its card starts open once there is some.
+  const [open, setOpen] = useState(['scm', 'rcm', 'ncm'].includes(stage) && !!row?.remark);
   const waiting = waitingFor !== undefined;
   const st = row?.status ?? 'pending';
   const t = waiting ? 'waiting' : tone(st);

@@ -181,8 +181,13 @@ export function parsePanTask(body: unknown, requestId: string): PanTaskState {
   };
 }
 
-/** "Existing and Valid…" is valid; "Invalid", "Not valid", "Fake", "Deleted"… are not. */
+/**
+ * "Existing and Valid…" is valid; "Invalid", "Not valid", "Fake", "Deleted"… are not. Only "not"
+ * right before "valid" counts: IDfy's "Existing and Valid. Not Applicable" (Aadhaar seeding does
+ * not apply, e.g. to a company) is a valid PAN.
+ */
 export function isValidPanStatus(status: string): boolean {
-  if (/\b(invalid|not|fake|deleted|deactivated|non-?existing)\b/i.test(status)) return false;
+  if (/\b(invalid|not\s+valid|fake|deleted|deactivated|non-?existing)\b/i.test(status))
+    return false;
   return /\bvalid\b/i.test(status);
 }

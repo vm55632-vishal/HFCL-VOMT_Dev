@@ -35,7 +35,9 @@ import {
   isSequentialStage,
   EVALUATION_STAGE,
   GATE_STAGES,
-  SCM_STAGE,
+  REMARK_ONLY_STAGES,
+  gatesOf,
+  nextGate,
   isGateStage,
   type GateStage,
   categoryHasEvaluation,
@@ -79,7 +81,17 @@ import { buildTrailSnapshot, diffTrailSnapshots, type TrailSnapshot } from './ca
 
 /** Workflow stage keys that have their own per-stage reporting table. */
 type StageTable =
-  'draft' | 'evaluation' | 'scm' | 'infosec' | 'fcu' | 'operation' | 'sap' | 'legal';
+  | 'draft'
+  | 'evaluation'
+  | 'scm'
+  | 'rcm'
+  | 'ey'
+  | 'ncm'
+  | 'infosec'
+  | 'fcu'
+  | 'operation'
+  | 'sap'
+  | 'legal';
 
 /**
  * Prisma's `contains` does not escape SQL LIKE wildcards, so a typed `%` or `_` would match
@@ -91,6 +103,8 @@ export function likeEscape(text: string): string {
 
 /** Document type for the final FCU due-diligence report (uploaded through the documents API). */
 export const FCU_REPORT_DOC_TYPE = 'fcu_dd_report';
+/** EY's due-diligence report: EY DD cannot approve without one (collection agencies). */
+export const EY_REPORT_DOC_TYPE = 'ey_dd_report';
 
 /** What the FCU records on its review screen. */
 export interface FcuFindings {
@@ -584,7 +598,9 @@ export class CasesService {
   }
 
   /** Rows for vendor_references (nested under the case). Plain text, like the other contact details. */
-  private buildReferenceRows(refs?: Partial<ReferenceInput>[]) {
+  /** A collection agency keeps no trade references: its references are agencyReferenceRows. */
+  private buildReferenceRows(refs: Partial<ReferenceInput>[] | undefined, categoryKey?: string) {
+    if (categoryHasAgencyDetails(categoryKey)) return [];
     return (refs ?? []).map((r, i) => ({
       id: newId(),
       position: i,
@@ -747,6 +763,9 @@ export class CasesService {
       case 'scm':
         await this.prisma.caseScm.upsert(args);
         break;
+      case 'rcm':
+        await this.prisma.caseRcm.upsert(args);
+        break;
       case 'infosec':
         await this.prisma.caseInfosec.upsert(args);
         break;
@@ -761,6 +780,12 @@ export class CasesService {
         break;
       case 'legal':
         await this.prisma.caseLegal.upsert(args);
+        break;
+      case 'ey':
+        await this.prisma.caseEy.upsert(args);
+        break;
+      case 'ncm':
+        await this.prisma.caseNcm.upsert(args);
         break;
       default:
         break; // no dedicated table for this stage
@@ -894,10 +919,13 @@ export class CasesService {
       draft: 'draftStage',
       evaluation: 'evaluationStage',
       scm: 'scmStage',
+      rcm: 'rcmStage',
       infosec: 'infosecStage',
       fcu: 'fcuStage',
       operation: 'operationStage',
       legal: 'legalStage',
+      ey: 'eyStage',
+      ncm: 'ncmStage',
       sap: 'sapStage',
     };
     const stages: Record<string, Record<string, unknown> | null> = {};
@@ -952,21 +980,20 @@ export class CasesService {
       : Promise.resolve();
     subNameDone.catch(() => undefined);
     out.stages = stages;
-    // The gates a collection agency passes before the parallel reviews: Evaluation Card, then SCM.
-    // A case Evaluation Card approved before SCM existed has no SCM row and does not go through it.
+    // The gates a collection agency passes before the parallel reviews: Evaluation Card, SCM, RCM.
+    // A case that passed a gate before the next one existed has no row for it and skips it.
     out.gateStages =
       categoryHasEvaluation(c.categoryKey as string | undefined) && stages.evaluation
-        ? GATE_STAGES.filter(
-            (g) => g !== SCM_STAGE || stages.scm || stages.evaluation?.status !== 'approved',
-          )
+        ? gatesOf(stages)
         : [];
-    out.reviewStages = activeReviewStages(
-      Boolean(c.infosecRequired),
-      categoryIsForeign(c.categoryKey as string | undefined),
-    );
+    const plan = {
+      categoryKey: c.categoryKey as string,
+      infosecRequired: Boolean(c.infosecRequired),
+    };
+    out.reviewStages = this.activeStagesFor(plan);
     // The steps after the parallel reviews, in order. The web shows these as
     // one-after-another stages before SAP.
-    out.sequentialStages = stageSequence(categoryIsForeign(c.categoryKey as string | undefined));
+    out.sequentialStages = this.sequenceFor(plan);
 
     // Registry results captured when the vendor was entered (PAN / GST / bank / MSME), decrypted
     // for the "full details" view. Data minimisation: the full PAN number, Aadhaar details and the
@@ -1244,7 +1271,8 @@ export class CasesService {
     if (c.general?.agreementMode !== 'manual' || !drafts) {
       return this.stageDecision(actor, id, 'legal', 'sendback', remark);
     }
-    if (legal?.status !== 'pending' || c.stage !== 'review' || c.onHold) {
+    // Legal reviews in parallel (`review`), or as a step of its own for a collection agency.
+    if (legal?.status !== 'pending' || !['review', 'legal'].includes(c.stage) || c.onHold) {
       throw new BadRequestException('This stage is not awaiting your review.');
     }
     await this.writeStage(id, 'legal', {
@@ -1438,7 +1466,7 @@ export class CasesService {
     const infosecRequired = Object.values(isec).some(Boolean);
     // Submitting the case fans it out to the parallel reviewers (FCU/Operation/Legal, + InfoSec
     // when flagged). The case sits in the "review" phase until every active stage is approved.
-    const stages = activeReviewStages(infosecRequired, categoryIsForeign(input.categoryKey));
+    const stages = this.activeStagesFor({ infosecRequired, categoryKey: input.categoryKey });
     const evalOn = categoryHasEvaluation(input.categoryKey);
 
     // Phase B — the case, its vendor detail, checklist and activity in one atomic transaction.
@@ -1466,7 +1494,9 @@ export class CasesService {
             create: { id: newId(), ...generalData } as Prisma.CaseGeneralCreateWithoutCaseInput,
           },
           partners: { create: partnerRows },
-          vendorReferences: { create: this.buildReferenceRows(input.references) },
+          vendorReferences: {
+            create: this.buildReferenceRows(input.references, input.categoryKey),
+          },
           agencyReferences: { create: agencyReferenceRows(input) },
           rcLimits: { create: this.buildRcLimitRows(input.rcLimits, input.categoryKey) },
           ...(teamRow ? { teamStructure: { create: { id: newId(), ...teamRow } } } : {}),
@@ -1549,14 +1579,24 @@ export class CasesService {
     };
   }
 
-  /** The case's sequential steps after the parallel reviews: Operation (not for a foreign vendor). */
+  /**
+   * The case's sequential steps after the parallel reviews: Operation (not for a foreign vendor), or
+   * for a collection agency EY DD, NCM Approval and Legal.
+   */
   private sequenceFor(c: { categoryKey: string }): SequentialStage[] {
-    return stageSequence(categoryIsForeign(c.categoryKey));
+    return stageSequence(categoryIsForeign(c.categoryKey), categoryHasEvaluation(c.categoryKey));
   }
 
-  /** The parallel review stages that are active for a case (InfoSec when flagged; no FCU abroad). */
+  /**
+   * The parallel review stages that are active for a case (InfoSec when flagged; no FCU abroad; a
+   * collection agency's Legal is a later step).
+   */
   private activeStagesFor(c: { infosecRequired: boolean; categoryKey: string }): ReviewStage[] {
-    return activeReviewStages(c.infosecRequired, categoryIsForeign(c.categoryKey));
+    return activeReviewStages(
+      c.infosecRequired,
+      categoryIsForeign(c.categoryKey),
+      categoryHasEvaluation(c.categoryKey),
+    );
   }
 
   /** Read the per-stage status rows for the active review stages of a case. */
@@ -1578,6 +1618,8 @@ export class CasesService {
         return this.prisma.caseEvaluation.findUnique({ where: { caseId } });
       case 'scm':
         return this.prisma.caseScm.findUnique({ where: { caseId } });
+      case 'rcm':
+        return this.prisma.caseRcm.findUnique({ where: { caseId } });
       case 'infosec':
         return this.prisma.caseInfosec.findUnique({ where: { caseId } });
       case 'fcu':
@@ -1586,6 +1628,10 @@ export class CasesService {
         return this.prisma.caseOperation.findUnique({ where: { caseId } });
       case 'legal':
         return this.prisma.caseLegal.findUnique({ where: { caseId } });
+      case 'ey':
+        return this.prisma.caseEy.findUnique({ where: { caseId } });
+      case 'ncm':
+        return this.prisma.caseNcm.findUnique({ where: { caseId } });
       case 'sap':
         return this.prisma.caseSap.findUnique({ where: { caseId } });
       default:
@@ -1658,22 +1704,43 @@ export class CasesService {
     extra?: { agreement?: string; fcu?: FcuFindings },
   ) {
     if (isGateStage(stageKey)) return this.gateDecision(actor, id, stageKey, decision, note);
-    // Operation runs on its own after the others, which are parallel reviews.
-    const isStep = isSequentialStage(stageKey);
-    if (!isStep && !REVIEW_STAGES.includes(stageKey)) {
+    if (!REVIEW_STAGES.includes(stageKey)) {
       throw new BadRequestException('Unknown review stage.');
     }
-    // The case, this stage's row and (for FCU) the uploaded report are independent reads.
-    const [c, current, fcuReports] = await Promise.all([
-      this.prisma.case.findUnique({ where: { id } }),
+    // NCM (like SCM and RCM) approves or sends back, with a remark either way.
+    const remarkOnly = REMARK_ONLY_STAGES.includes(stageKey);
+    if (remarkOnly && decision === 'reject') {
+      throw new BadRequestException(
+        `${STAGE_LABELS[stageKey] ?? stageKey} can approve a request or send it back for correction, not reject it.`,
+      );
+    }
+    // The report FCU DD or EY DD must have uploaded before approving.
+    const reportType =
+      decision !== 'approve'
+        ? null
+        : stageKey === 'fcu'
+          ? FCU_REPORT_DOC_TYPE
+          : stageKey === 'ey'
+            ? EY_REPORT_DOC_TYPE
+            : null;
+    // The case, this stage's row and the uploaded report are independent reads.
+    const [c, current, reports] = await Promise.all([
+      this.prisma.case.findUnique({
+        where: { id },
+        include: { general: { select: { agreementMode: true, signAgreement: true } } },
+      }),
       this.readStage(id, stageKey),
-      stageKey === 'fcu' && decision === 'approve'
+      reportType
         ? this.prisma.document.count({
-            where: { caseId: id, docType: FCU_REPORT_DOC_TYPE, status: 'CLEAN' },
+            where: { caseId: id, docType: reportType, status: 'CLEAN' },
           })
         : Promise.resolve(0),
     ]);
     if (!c) throw new NotFoundException('Case not found.');
+    // A step runs on its own, one after another (Operation; for a collection agency EY DD, NCM and
+    // Legal); the others are parallel reviews.
+    const steps = this.sequenceFor(c);
+    const isStep = steps.includes(stageKey as SequentialStage);
 
     const owns =
       actor.roles.includes(STAGE_ROLE[stageKey]) ||
@@ -1693,7 +1760,6 @@ export class CasesService {
       );
     }
     const active = this.activeStagesFor(c);
-    const steps = this.sequenceFor(c);
     if (
       isStep
         ? !steps.includes(stageKey as SequentialStage)
@@ -1708,6 +1774,14 @@ export class CasesService {
     if ((decision === 'reject' || decision === 'sendback') && !note?.trim()) {
       throw new BadRequestException('A remark is required to reject or send back a stage.');
     }
+    if (remarkOnly && !note?.trim()) {
+      throw new BadRequestException(
+        'A remark is required to approve this request or send it back.',
+      );
+    }
+    if (stageKey === 'ey' && decision === 'approve' && reports === 0) {
+      throw new BadRequestException('Upload the EY due-diligence report before approving.');
+    }
     // FCU can only be approved with its findings recorded and the final DD report uploaded.
     if (stageKey === 'fcu' && decision === 'approve') {
       if (!extra?.fcu) {
@@ -1715,7 +1789,7 @@ export class CasesService {
           'Record the FCU findings (address checks and overall finding) before approving.',
         );
       }
-      if (fcuReports === 0) {
+      if (reports === 0) {
         throw new BadRequestException(
           'Upload the final FCU due-diligence report before approving.',
         );
@@ -1747,7 +1821,7 @@ export class CasesService {
               ? 'draft'
               : isStep
                 ? decision === 'approve'
-                  ? nextSequentialStage(steps, stageKey)
+                  ? nextSequentialStage(steps, stageKey as SequentialStage)
                   : 'rejected'
                 : 'review',
           note: note?.trim() || null,
@@ -1764,7 +1838,7 @@ export class CasesService {
       // proposer, who resubmits straight back to this step.
       phase =
         decision === 'approve'
-          ? nextSequentialStage(steps, stageKey)
+          ? nextSequentialStage(steps, stageKey as SequentialStage)
           : decision === 'reject'
             ? 'rejected'
             : 'review';
@@ -1782,8 +1856,15 @@ export class CasesService {
         phase = 'review';
       }
     }
-    // The stage the case moves into (Operation or SAP) opens for its owner.
-    const opens = phase !== c.stage && (phase === SAP_STAGE || isSequentialStage(phase));
+    // The stage the case moves into (a step or SAP) opens for its owner. A collection agency's
+    // Legal waits for the draft agreement when it is signed manually and none was sent yet.
+    const opens =
+      phase !== c.stage && (phase === SAP_STAGE || steps.includes(phase as SequentialStage));
+    const legalWaits =
+      opens &&
+      phase === 'legal' &&
+      c.general?.agreementMode === 'manual' &&
+      (await this.draftAgreementCount(id)) === 0;
 
     // Move the case, open the SAP row (if now due) and write the audit entry together; the audit
     // transaction starts alongside and is committed only once the case update succeeds.
@@ -1807,7 +1888,10 @@ export class CasesService {
     await Promise.all([
       caseUpdated,
       opens
-        ? this.writeStage(id, phase, { status: 'pending', enteredAt: new Date() })
+        ? this.writeStage(id, phase, {
+            ...this.openStagePatch(phase, legalWaits, new Date()),
+            decision: null,
+          })
         : Promise.resolve(),
       audited,
     ]);
@@ -1815,8 +1899,8 @@ export class CasesService {
   }
 
   /**
-   * The gate a collection agency case has not passed yet, if any. SCM only counts once it has a row:
-   * a case Evaluation Card approved before SCM existed went straight to the reviews.
+   * The gate a collection agency case has not passed yet, if any. A later gate only counts once it
+   * has a row: a case that passed the gate before it existed went straight on.
    */
   private async openGate(id: string): Promise<{ stage: GateStage; status: string } | null> {
     const rows = await Promise.all(GATE_STAGES.map((g) => this.readStage(id, g)));
@@ -1825,12 +1909,13 @@ export class CasesService {
   }
 
   /**
-   * The two gates a collection agency case passes before any other review, one after the other.
+   * The gates a collection agency case passes before any other review, one after the other.
    *  - Evaluation Card: approve sends the case to SCM; send-back needs a remark and returns it to the
    *    proposer, whose resubmission comes straight back here. It cannot reject.
-   *  - SCM Approval and Feedback: approve opens the parallel reviews (Legal waits for a draft
-   *    agreement when one is due, as on submit); reject closes the case. Both need a remark, and it
-   *    cannot send back.
+   *  - SCM Approval and Feedback: approve sends the case to RCM. RCM Approval: approve opens the
+   *    parallel reviews (Legal waits for a draft agreement when one is due, as on submit). For both,
+   *    send-back returns it to the proposer, whose resubmission comes straight back to that gate;
+   *    both decisions need a remark; neither can reject.
    */
   private async gateDecision(
     actor: AuthUser,
@@ -1839,15 +1924,15 @@ export class CasesService {
     decision: 'approve' | 'reject' | 'sendback',
     note?: string,
   ) {
-    const scm = gate === SCM_STAGE;
+    // The gate after this one; none means this is the last gate and approving opens the reviews.
+    const next = nextGate(gate);
+    // SCM and RCM ask for a remark on approval too.
+    const remarkAlways = gate !== EVALUATION_STAGE;
     const label = STAGE_LABELS[gate] ?? gate;
-    if (!scm && decision === 'reject') {
+    if (decision === 'reject') {
       throw new BadRequestException(
-        'Evaluation Card can approve a request or send it back for correction, not reject it.',
+        `${label} can approve a request or send it back for correction, not reject it.`,
       );
-    }
-    if (scm && decision === 'sendback') {
-      throw new BadRequestException('SCM can approve or reject a request, not send it back.');
     }
     const [c, current] = await Promise.all([
       this.prisma.case.findUnique({
@@ -1878,8 +1963,10 @@ export class CasesService {
       throw new BadRequestException(`This case is not awaiting ${label}.`);
     }
     const remark = note?.trim() || null;
-    if (!remark && scm) {
-      throw new BadRequestException('A remark is required to approve or reject this request.');
+    if (!remark && remarkAlways) {
+      throw new BadRequestException(
+        'A remark is required to approve this request or send it back.',
+      );
     }
     if (!remark && decision === 'sendback') {
       throw new BadRequestException('Give a remark saying what needs correcting.');
@@ -1887,18 +1974,19 @@ export class CasesService {
 
     const at = new Date();
     const approve = decision === 'approve';
-    const status = approve ? 'approved' : decision === 'reject' ? 'rejected' : 'sent_back';
-    // SCM approved: the parallel reviews open now. Legal waits when a draft agreement is still due.
-    const active = approve && scm ? this.activeStagesFor(c) : [];
+    const status = approve ? 'approved' : 'sent_back';
+    // The last gate approved: the parallel reviews open now. Legal waits when a draft agreement is
+    // still due.
+    const active = approve && !next ? this.activeStagesFor(c) : [];
     const foreign = categoryIsForeign(c.categoryKey);
     const draftDue =
       active.length > 0 &&
       c.general?.agreementMode === 'manual' &&
       (!foreign || c.general?.signAgreement === 'yes');
     const legalWaits = draftDue && (await this.draftAgreementCount(id)) === 0;
-    // Send-back waits for the proposer in `review` (like Operation), so the case leaves the
-    // Evaluation Card queue.
-    const phase = approve && !scm ? SCM_STAGE : decision === 'reject' ? 'rejected' : 'review';
+    // Send-back waits for the proposer in `review` (like Operation), so the case leaves the gate's
+    // queue.
+    const phase: string = approve && next ? next : 'review';
 
     const caseUpdated = Promise.resolve(
       this.prisma.case.update({
@@ -1940,16 +2028,16 @@ export class CasesService {
           actorId: actor.id,
           action: `${gate}_${decision}`,
           fromStage: gate,
-          toStage: decision === 'sendback' ? 'draft' : phase,
+          toStage: approve ? phase : 'draft',
           note:
-            approve && !scm
-              ? [remark, 'Sent to SCM Approval and Feedback.'].filter(Boolean).join(' ')
+            approve && next
+              ? [remark, `Sent to ${STAGE_LABELS[next]}.`].filter(Boolean).join(' ')
               : [remark, opened].filter(Boolean).join(' '),
         },
       }),
       caseUpdated,
-      phase === SCM_STAGE
-        ? this.writeStage(id, SCM_STAGE, { status: 'pending', decision: null, enteredAt: at })
+      approve && next
+        ? this.writeStage(id, next, { status: 'pending', decision: null, enteredAt: at })
         : Promise.resolve(),
       ...active.map((s) => this.writeStage(id, s, this.openStagePatch(s, legalWaits, at))),
       audited,
@@ -2224,7 +2312,7 @@ export class CasesService {
         const gate = categoryHasEvaluation(c.categoryKey) ? await this.openGate(id) : null;
         let phase: string = 'review';
         if (gate) {
-          // Evaluation Card sent it back: it waits for the proposer's changes, in `review`.
+          // The gate sent it back: it waits for the proposer's changes, in `review`.
           if (gate.status !== 'sent_back') {
             phase = gate.stage;
             await this.writeStage(id, gate.stage, {
@@ -2428,7 +2516,7 @@ export class CasesService {
           create: { id: newId(), ...general } as Prisma.CaseGeneralCreateWithoutCaseInput,
         },
         partners: { create: partnerRows },
-        vendorReferences: { create: this.buildReferenceRows(input.references) },
+        vendorReferences: { create: this.buildReferenceRows(input.references, input.categoryKey) },
         agencyReferences: { create: agencyReferenceRows(input) },
         rcLimits: { create: this.buildRcLimitRows(input.rcLimits, input.categoryKey) },
         teamStructure: { create: { id: newId(), ...teamRow } },
@@ -2495,7 +2583,10 @@ export class CasesService {
         lastUpdatedById: actor.id,
         onBehalfOfId: proposer.id === c.createdById ? null : proposer.id,
         partners: { deleteMany: {}, create: partnerRows },
-        vendorReferences: { deleteMany: {}, create: this.buildReferenceRows(input.references) },
+        vendorReferences: {
+          deleteMany: {},
+          create: this.buildReferenceRows(input.references, input.categoryKey),
+        },
         agencyReferences: { deleteMany: {}, create: agencyReferenceRows(input) },
         rcLimits: {
           deleteMany: {},
@@ -2571,13 +2662,14 @@ export class CasesService {
     };
     const infosecRequired = Object.values(isec).some(Boolean);
     const foreign = categoryIsForeign(input.categoryKey ?? c.categoryKey);
-    const active = activeReviewStages(infosecRequired, foreign);
+    const agency = categoryHasEvaluation(input.categoryKey ?? c.categoryKey);
+    const active = activeReviewStages(infosecRequired, foreign, agency);
 
     // Decide which stages to (re)open. A fresh draft opens the whole active set; otherwise only the
     // stages that were sent back, plus any newly-active stage with no row yet (e.g. InfoSec toggled on).
     const isDraft = c.stage === 'draft';
     // The sequential steps (Operation) a send-back can come from.
-    const caseSteps = stageSequence(foreign);
+    const caseSteps = stageSequence(foreign, agency);
     const unmasked = (v?: string) => (v && !v.includes('•') ? v : null);
 
     // Every check and lookup below is independent, so they run together: each one is a database
@@ -2639,19 +2731,27 @@ export class CasesService {
     const reopen: ReviewStage[] = [];
     // A sequential step that sent the case back; on resubmit the case returns straight to it.
     let returnToStep: SequentialStage | undefined;
-    // Evaluation Card (collection agencies): a first submission goes to it alone, and so does a
-    // resubmission it sent back. The parallel reviews open only once it approves.
+    // The gates (collection agencies): a first submission goes to Evaluation Card alone, and a
+    // resubmission goes to the gate that sent it back. The parallel reviews open only once every
+    // gate approves.
     const evalOn = categoryHasEvaluation(input.categoryKey);
-    const evalRow = evalOn && !isDraft ? await this.readStage(id, EVALUATION_STAGE) : null;
-    if (evalRow?.status === 'pending') {
-      throw new BadRequestException('This case is with Evaluation Card and cannot be changed now.');
+    const gateRows =
+      evalOn && !isDraft ? await Promise.all(GATE_STAGES.map((g) => this.readStage(id, g))) : [];
+    // A case with a gate cannot be changed: a resubmission would skip that gate's approval.
+    const withGate = GATE_STAGES.find((g, i) =>
+      g === EVALUATION_STAGE ? gateRows[i]?.status === 'pending' : c.stage === g,
+    );
+    if (withGate) {
+      throw new BadRequestException(
+        `This case is with ${STAGE_LABELS[withGate]} and cannot be changed now.`,
+      );
     }
-    // With SCM: a resubmission would open the parallel reviews without its approval.
-    if (c.stage === SCM_STAGE) {
-      throw new BadRequestException('This case is with SCM and cannot be changed now.');
-    }
-    const toEvaluation = evalOn && (isDraft || evalRow?.status === 'sent_back');
-    if (toEvaluation) {
+    const toGate: GateStage | null = !evalOn
+      ? null
+      : isDraft
+        ? EVALUATION_STAGE
+        : (GATE_STAGES.find((_, i) => gateRows[i]?.status === 'sent_back') ?? null);
+    if (toGate) {
       // Nothing else reopens yet.
     } else if (isDraft) {
       reopen.push(...active);
@@ -2673,13 +2773,13 @@ export class CasesService {
       this.team.resolve(proposer, input.teamOverrides),
     ]);
     // A review stage that was sent back runs first; otherwise the case goes back to the step.
-    const toStage: string = toEvaluation
-      ? EVALUATION_STAGE
+    const toStage: string = toGate
+      ? toGate
       : reopen.length === 0 && returnToStep
         ? returnToStep
         : 'review';
     const reopened: string[] = [
-      ...(toEvaluation ? [EVALUATION_STAGE] : []),
+      ...(toGate ? [toGate] : []),
       ...reopen,
       ...(returnToStep ? [returnToStep] : []),
     ];
@@ -2801,7 +2901,7 @@ export class CasesService {
         partners: { deleteMany: {}, createMany: { data: partnerRows } },
         vendorReferences: {
           deleteMany: {},
-          createMany: { data: this.buildReferenceRows(input.references) },
+          createMany: { data: this.buildReferenceRows(input.references, input.categoryKey) },
         },
         agencyReferences: { deleteMany: {}, createMany: { data: agencyReferenceRows(input) } },
         rcLimits: {
@@ -2827,10 +2927,10 @@ export class CasesService {
             actorId: actor.id,
             action: isDraft ? 'submitted_for_review' : 'resubmitted',
             toStage,
-            note: toEvaluation
+            note: toGate
               ? isDraft
                 ? 'Sent to Evaluation Card.'
-                : 'Amended and resubmitted to Evaluation Card.'
+                : `Amended and resubmitted to ${STAGE_LABELS[toGate]}.`
               : isDraft
                 ? `Parallel review opened: ${reopen.join(', ')}.`
                 : `Amended and resubmitted; reopened for review: ${reopened.join(', ')}.`,
@@ -2842,9 +2942,9 @@ export class CasesService {
     // Reopen the chosen stages for review; ensure a (gated) SAP row exists.
     const reopenedAt = new Date();
     await Promise.all([
-      ...(toEvaluation
+      ...(toGate
         ? [
-            this.writeStage(id, EVALUATION_STAGE, {
+            this.writeStage(id, toGate, {
               status: 'pending',
               decision: null,
               enteredAt: reopenedAt,
@@ -2858,9 +2958,10 @@ export class CasesService {
       ...(returnToStep
         ? [
             this.writeStage(id, returnToStep, {
-              status: reopen.length === 0 ? 'pending' : 'waiting',
+              ...(reopen.length === 0
+                ? this.openStagePatch(returnToStep, draftDocs === 0, reopenedAt)
+                : { status: 'waiting', enteredAt: reopenedAt }),
               decision: null,
-              enteredAt: reopenedAt,
             }),
           ]
         : []),
@@ -3142,7 +3243,8 @@ export class CasesService {
         where.stage = filters.queue;
       } else if (relKey) {
         where[relKey] = { status: 'pending' };
-        where.stage = 'review';
+        // Parallel in `review`; a collection agency's Legal is a step of its own.
+        where.stage = { in: ['review', filters.queue] };
       }
     } else if (filters.stage) {
       where.stage = filters.stage;
@@ -3172,7 +3274,9 @@ export class CasesService {
         OR: [
           ...ownedBy(actor.id),
           ...reviewerStages.map((r) =>
-            rel[r] ? { stage: 'review', [rel[r]]: { status: 'pending' } } : { stage: r },
+            rel[r]
+              ? { stage: { in: ['review', r] }, [rel[r]]: { status: 'pending' } }
+              : { stage: r },
           ),
         ],
       });
@@ -3207,7 +3311,8 @@ export class CasesService {
     return rows.map(({ general, onBehalfOfId, legalStage, agreement, ...r }) => ({
       ...r,
       // The proposer still has to upload and send the draft agreement before Legal can review.
-      draftAgreementDue: r.stage === 'review' && legalStage?.status === AWAITING_DRAFT,
+      draftAgreementDue:
+        (r.stage === 'review' || r.stage === 'legal') && legalStage?.status === AWAITING_DRAFT,
       // Legal approved a manually signed agreement: the proposer uploads the signed copy.
       signedAgreementDue:
         agreement?.status === 'awaiting_upload' && !CLOSED_STAGES.includes(r.stage),
@@ -3264,10 +3369,13 @@ export class CasesService {
         draftStage: true,
         evaluationStage: true,
         scmStage: true,
+        rcmStage: true,
         infosecStage: true,
         fcuStage: true,
         operationStage: true,
         legalStage: true,
+        eyStage: true,
+        ncmStage: true,
         sapStage: true,
         responses: {
           select: {

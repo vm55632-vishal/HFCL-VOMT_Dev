@@ -340,13 +340,12 @@ const STEPS = [
   { title: 'Vendor & tax' },
   { title: 'Team structure' },
   { title: 'Questionnaire' },
-  { title: 'Management & references' },
   { title: 'KYC' },
   { title: 'Review & submit' },
 ];
 /** The read-only review page: the proposer checks everything and acknowledges before submitting. */
-const REVIEW_STEP = 5;
-const DIGI_STEP = 4;
+const REVIEW_STEP = 4;
+const DIGI_STEP = 3;
 
 // InfoSec questionnaire — any "yes" routes the case to InfoSec review.
 const INFOSEC_QUESTIONS: { key: string; label: string }[] = [
@@ -370,16 +369,25 @@ export default function NewCase() {
   );
 }
 
+/** The approvers who decide from this read-only page: the gates, and NCM (collection agencies). */
+type DecisionView = GateStage | 'ncm';
+const isDecisionView = (v: unknown): v is DecisionView => isGateStage(v) || v === 'ncm';
+
 function NewCaseInner() {
   const params = useSearchParams();
   const editId = params?.get('id') ?? '';
-  // Evaluation Card and SCM: the approver sees the submitted request read-only, as on
+  // Evaluation Card, SCM and RCM: the approver sees the submitted request read-only, as on
   // "Review & submit", and gives their decision under it.
   const viewParam = params?.get('view');
-  const gate: GateStage = isGateStage(viewParam) ? viewParam : 'evaluation';
-  const viewMode = !!editId && isGateStage(viewParam);
+  // NCM (a collection agency's step after EY DD) decides from the same short page as SCM and RCM.
+  const gate: DecisionView = isDecisionView(viewParam) ? viewParam : 'evaluation';
+  const viewMode = !!editId && isDecisionView(viewParam);
   const [viewCase, setViewCase] = useState<{ ref: string; awaiting: boolean } | null>(null);
-  const [evalBusy, setEvalBusy] = useState(false);
+  const [evalBusy, setEvalBusy] = useState<'approve' | 'sendback' | null>(null);
+  // SCM and RCM decide from a short page; the full request stays hidden until they ask to see it.
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const scmView = viewMode && gate !== 'evaluation';
+  const hideDetails = scmView && !detailsOpen;
   const [sendBackOpen, setSendBackOpen] = useState(false);
   const [evalRemark, setEvalRemark] = useState('');
   const [cats, setCats] = useState<Category[]>([]);
@@ -633,7 +641,7 @@ function NewCaseInner() {
           // Reopen on the page the proposer was on (later pages need the PAN to be verified).
           if (restoredPan) {
             try {
-              const saved = Number(localStorage.getItem(`vop.draft-step.${editId}`));
+              const saved = Number(localStorage.getItem(`vop.draft-page.${editId}`));
               if (saved > 0 && saved < STEPS.length) setStep(saved);
             } catch {
               /* storage blocked: start on the first page */
@@ -646,6 +654,10 @@ function NewCaseInner() {
         // Each team that sent the case back leaves its remark on its own stage record.
         const TEAMS: [string, string][] = [
           ['evaluation', 'Evaluation Card'],
+          ['scm', 'SCM'],
+          ['rcm', 'RCM'],
+          ['ey', 'EY DD'],
+          ['ncm', 'NCM'],
           ['infosec', 'InfoSec'],
           ['fcu', 'FCU'],
           ['operation', 'Operation'],
@@ -873,12 +885,8 @@ function NewCaseInner() {
         // The legal/trade name fields are not shown; take the authoritative names from the GST
         // registry so the case carries the correct vendor identity.
         if (r.verified && r.details) {
-          const addr = [
-            r.details.principalAddress,
-            [r.details.city, r.details.state, r.details.pincode].filter(Boolean).join(', '),
-          ]
-            .filter(Boolean)
-            .join(' — ');
+          // The address exactly as GST gives it; city, state and PIN have fields of their own.
+          const addr = r.details.principalAddress?.trim() ?? '';
           setF((prev) => ({
             ...prev,
             legalName: r.details?.legalName || prev.legalName,
@@ -1445,7 +1453,7 @@ function NewCaseInner() {
   const opts = (list: string) => lists[list] ?? [];
   const setList = (k: 'agencyLoanProducts' | 'agencyBuckets' | 'agencyProducts', v: string[]) =>
     setF((prev) => ({ ...prev, [k]: v }));
-  const stepOrder = isForeign ? [0, 1, 2, 3, REVIEW_STEP] : [0, 1, 2, 3, DIGI_STEP, REVIEW_STEP];
+  const stepOrder = isForeign ? [0, 1, 2, REVIEW_STEP] : [0, 1, 2, DIGI_STEP, REVIEW_STEP];
   const stepPos = Math.max(0, stepOrder.indexOf(step));
   const nextStep = (n: number) => stepOrder[stepOrder.indexOf(n) + 1] ?? n;
   const prevStep = (n: number) => stepOrder[stepOrder.indexOf(n) - 1] ?? n;
@@ -1490,14 +1498,14 @@ function NewCaseInner() {
     if (step !== REVIEW_STEP) setAck(false);
   }, [step]);
   useEffect(() => {
-    if (step === 4 && !kycCaseId && kind !== 'resubmit') void flushDraft();
+    if (step === DIGI_STEP && !kycCaseId && kind !== 'resubmit') void flushDraft();
   }, [step, kycCaseId, kind, flushDraft]);
 
   // Remember the page per draft, so reopening a draft returns to it.
   useEffect(() => {
     if (!draftId) return;
     try {
-      localStorage.setItem(`vop.draft-step.${draftId}`, String(step));
+      localStorage.setItem(`vop.draft-page.${draftId}`, String(step));
     } catch {
       /* storage blocked: the draft reopens on the first page */
     }
@@ -1577,19 +1585,19 @@ function NewCaseInner() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  // Evaluation Card: approve, or send back with a remark. SCM: approve or reject, always with one.
-  async function decideGate(decision: 'approve' | 'sendback' | 'reject') {
+  // Approve, or send back with a remark. SCM and RCM give a remark for both.
+  async function decideGate(decision: 'approve' | 'sendback') {
     const note = evalRemark.trim();
-    if (!note && (gate === 'scm' || decision === 'sendback')) {
+    if (!note && (gate !== 'evaluation' || decision === 'sendback')) {
       setError(
-        gate === 'scm'
-          ? 'Give a remark before you approve or reject.'
+        gate !== 'evaluation'
+          ? 'Give a remark before you approve or send back.'
           : 'Give a remark saying what needs correcting.',
       );
       return;
     }
     setError(null);
-    setEvalBusy(true);
+    setEvalBusy(decision);
     try {
       await apiFetch(`/cases/${editId}/stage/${gate}/decision`, {
         method: 'POST',
@@ -1602,7 +1610,7 @@ function NewCaseInner() {
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The decision could not be saved.');
-      setEvalBusy(false);
+      setEvalBusy(null);
     }
   }
 
@@ -1670,7 +1678,8 @@ function NewCaseInner() {
       setError('Answer all Information security questions before submitting.');
       return;
     }
-    if (f.references.length < MIN_REFERENCES) {
+    // A collection agency gives its references in "Reference given by agency" instead.
+    if (!agencyAsked && f.references.length < MIN_REFERENCES) {
       setError(
         `Add at least two ${referencesTitle(f.categoryKey).toLowerCase()} before submitting.`,
       );
@@ -1703,7 +1712,8 @@ function NewCaseInner() {
       });
       payload.teamOverrides = teamOv;
       if (proposerId) payload.proposerId = proposerId;
-      payload.references = f.references.map((r) => ({
+      // A collection agency gives its references in "Reference given by agency" only.
+      payload.references = (agencyAsked ? [] : f.references).map((r) => ({
         contactName: r.contactName.trim(),
         businessName: r.businessName.trim(),
         registeredAddress: r.registeredAddress.trim(),
@@ -1948,6 +1958,37 @@ function NewCaseInner() {
         {unlocked && step === REVIEW_STEP && (
           <ReviewHero
             viewFor={viewMode ? gate : undefined}
+            // Evaluation Card decides from the top of the card, so a long request need not be scrolled.
+            actions={
+              viewMode && gate === 'evaluation' && viewCase?.awaiting ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!!evalBusy}
+                    onClick={() => void decideGate('approve')}
+                  >
+                    {evalBusy === 'approve' ? 'Approving…' : 'Approve'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    disabled={!!evalBusy}
+                    onClick={() => {
+                      setSendBackOpen(true);
+                      // The remark box is with the decision at the end of the page.
+                      requestAnimationFrame(() =>
+                        document
+                          .querySelector('.evd')
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+                      );
+                    }}
+                  >
+                    Send back for correction
+                  </button>
+                </>
+              ) : undefined
+            }
             name={f.legalName}
             sub={[
               selectedCat?.name,
@@ -1993,378 +2034,264 @@ function NewCaseInner() {
             ]}
           />
         )}
-        <div data-step="0" hidden={step !== 0 && step !== REVIEW_STEP}>
-          {step === REVIEW_STEP && (
-            <ReviewBar title="Vendor & tax details" onEdit={viewMode ? undefined : () => goTo(0)} />
-          )}
-          <fieldset className="formstep" disabled={step === REVIEW_STEP}>
-            <section className="card">
-              <SectionTitle icon="building">Vendor</SectionTitle>
-              <div className="grid2">
-                <label>
-                  Vendor category
-                  <select
-                    value={f.categoryKey}
-                    onChange={(e) => setCategory(e.target.value)}
-                    required
-                  >
-                    {cats.map((c) => (
-                      <option key={c.key} value={c.key}>
-                        {c.name}
+        {scmView && step === REVIEW_STEP && (
+          <>
+            <ScmDecision
+              gate={gate}
+              awaiting={!!viewCase?.awaiting}
+              busy={evalBusy}
+              remark={evalRemark}
+              onRemark={setEvalRemark}
+              onDecide={decideGate}
+            />
+            <button
+              type="button"
+              className="btn btn--ghost"
+              aria-expanded={detailsOpen}
+              aria-controls="request-details"
+              onClick={() => setDetailsOpen((o) => !o)}
+            >
+              {detailsOpen ? 'Hide case details' : 'View case details'}
+            </button>
+          </>
+        )}
+        <div id="request-details" hidden={hideDetails}>
+          <div data-step="0" hidden={step !== 0 && step !== REVIEW_STEP}>
+            {step === REVIEW_STEP && (
+              <ReviewBar
+                title="Vendor & tax details"
+                onEdit={viewMode ? undefined : () => goTo(0)}
+              />
+            )}
+            <fieldset className="formstep" disabled={step === REVIEW_STEP}>
+              <section className="card">
+                <SectionTitle icon="building">Vendor</SectionTitle>
+                <div className="grid2">
+                  <label>
+                    Vendor category
+                    <select
+                      value={f.categoryKey}
+                      onChange={(e) => setCategory(e.target.value)}
+                      required
+                    >
+                      {cats.map((c) => (
+                        <option key={c.key} value={c.key}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Sub vendor category
+                    <select
+                      value={f.subCategoryKey}
+                      onChange={(e) => set('subCategoryKey', e.target.value)}
+                      disabled={subs.length === 0}
+                      required={subs.length > 0}
+                    >
+                      <option value="">
+                        {subs.length === 0 ? 'None for this category' : 'Select a sub-category…'}
                       </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Sub vendor category
-                  <select
-                    value={f.subCategoryKey}
-                    onChange={(e) => set('subCategoryKey', e.target.value)}
-                    disabled={subs.length === 0}
-                    required={subs.length > 0}
-                  >
-                    <option value="">
-                      {subs.length === 0 ? 'None for this category' : 'Select a sub-category…'}
-                    </option>
-                    {subs.map((s) => (
-                      <option key={s.key} value={s.key}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </section>
+                      {subs.map((s) => (
+                        <option key={s.key} value={s.key}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </section>
 
-            <section className="card">
-              <SectionTitle icon="receipt">
-                {isForeign ? 'Vendor details' : 'Tax identifiers'}
-              </SectionTitle>
-              <div className="grid2">
-                {!isForeign && (
-                  <label>
-                    PAN No.
-                    <input
-                      value={f.pan}
-                      onChange={(e) => set('pan', e.target.value.toUpperCase())}
-                      placeholder="ABCDE1234F"
-                      maxLength={10}
-                      readOnly={panLocked || panChk.loading}
-                      className={panErr ? 'is-invalid' : ''}
-                    />
-                    {panErr ? <span className="field-err">{panErr}</span> : null}
-                  </label>
-                )}
-                {!isForeign && (!panLocked || f.panHolderName) && (
-                  <label>
-                    PAN holder name (as per PAN)
-                    <input
-                      value={f.panHolderName}
-                      onChange={(e) => set('panHolderName', e.target.value)}
-                      placeholder="Exactly as printed on the PAN card"
-                      maxLength={200}
-                      readOnly={panLocked || panChk.loading}
-                    />
-                  </label>
-                )}
-                {!isForeign && (!panLocked || f.panDob) && (
-                  <label>
-                    {panDateLabel(f.pan)}
-                    <input
-                      type={masked(f.panDob) ? 'text' : 'date'}
-                      max={today()}
-                      value={f.panDob}
-                      onChange={(e) => set('panDob', e.target.value)}
-                      readOnly={panLocked || panChk.loading}
-                    />
-                  </label>
-                )}
-                {!isForeign && (
-                  <div className="span2 pan-verify">
-                    {!panLocked && (
-                      <button
-                        type="button"
-                        className="btn btn--sm"
-                        onClick={() => void verifyPan()}
-                        disabled={!panReady || panChk.loading || panVerified}
-                      >
-                        {panChk.loading
-                          ? 'Verifying…'
-                          : panStatus === 'failed' || panStatus === 'partially_matched'
-                            ? 'Verify again'
-                            : 'Verify PAN'}
-                      </button>
-                    )}
-                    <span className="pan-verify__state" role="status">
-                      <span className={`pill pill--${PAN_STATUS_TONE[panStatus]}`}>
-                        {PAN_CHECK_STATUS_LABELS[panStatus]}
-                      </span>
-                      <span
-                        className={
-                          panStatus === 'failed' || panStatus === 'partially_matched'
-                            ? 'field-err'
-                            : 'field-cap'
-                        }
-                      >
-                        {panLocked
-                          ? 'PAN verified when this case was raised.'
-                          : panStatus === 'not_initiated'
-                            ? 'Enter the PAN, holder name and date, then verify. The rest of the form opens once they all match.'
-                            : panStatus === 'in_progress'
-                              ? 'Checking with the income-tax records. This can take up to two minutes.'
-                              : panStatus === 'verified'
-                                ? 'PAN, name and date all match.'
-                                : panChk.result?.message}
-                      </span>
-                    </span>
-                    {panVerified && msmeChk.loading ? (
-                      <span className="field-cap">Checking MSME / Udyam registration…</span>
-                    ) : panVerified && msmeChk.result && !msmeChk.result.verified ? (
-                      <span className="field-cap">
-                        {msmeChk.result.message ?? 'No MSME / Udyam registration for this PAN.'}
-                      </span>
-                    ) : null}
-                  </div>
-                )}
-                {panVerified && panLocked && (
-                  <label>
-                    GST No.
-                    <div className="field-action">
-                      <div className="field-action__input">
-                        <input
-                          value={f.gstin}
-                          onChange={(e) => set('gstin', e.target.value.toUpperCase())}
-                          placeholder="27ABCDE1234F1Z5"
-                          maxLength={15}
-                          className={gstErr ? 'is-invalid' : ''}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn--sm"
-                        onClick={verifyGst}
-                        disabled={
-                          gstChk.loading || !/^[0-9A-Z]{15}$/.test(f.gstin.trim().toUpperCase())
-                        }
-                      >
-                        {gstChk.loading ? 'Fetching GST details…' : 'Fetch GST details'}
-                      </button>
-                    </div>
-                    {gstErr ? <span className="field-err">{gstErr}</span> : null}
-                    {gstChk.result && !gstChk.result.verified && gstChk.result.message ? (
-                      <span className="field-hint">{gstChk.result.message}</span>
-                    ) : null}
-                  </label>
-                )}
-                {panVerified && !panLocked && (
-                  <label>
-                    GST No.
-                    <div className="field-action">
-                      <div className="field-action__input">
-                        <select
-                          value={gstOther ? '__other__' : f.gstin}
-                          onChange={(e) => {
-                            const v = e.target.value;
-                            if (v === '__other__') {
-                              setGstOther(true);
-                              set('gstin', '');
-                            } else {
-                              setGstOther(false);
-                              set('gstin', v);
-                            }
-                          }}
+              <section className="card">
+                <SectionTitle icon="receipt">
+                  {isForeign ? 'Vendor details' : 'Tax identifiers'}
+                </SectionTitle>
+                <div className="grid2">
+                  {!isForeign && (
+                    <label>
+                      PAN No.
+                      <input
+                        value={f.pan}
+                        onChange={(e) => set('pan', e.target.value.toUpperCase())}
+                        placeholder="ABCDE1234F"
+                        maxLength={10}
+                        readOnly={panLocked || panChk.loading}
+                        className={panErr ? 'is-invalid' : ''}
+                      />
+                      {panErr ? <span className="field-err">{panErr}</span> : null}
+                    </label>
+                  )}
+                  {!isForeign && (!panLocked || f.panHolderName) && (
+                    <label>
+                      PAN holder name (as per PAN)
+                      <input
+                        value={f.panHolderName}
+                        onChange={(e) => set('panHolderName', e.target.value)}
+                        placeholder="Exactly as printed on the PAN card"
+                        maxLength={200}
+                        readOnly={panLocked || panChk.loading}
+                      />
+                    </label>
+                  )}
+                  {!isForeign && (!panLocked || f.panDob) && (
+                    <label>
+                      {panDateLabel(f.pan)}
+                      <input
+                        type={masked(f.panDob) ? 'text' : 'date'}
+                        max={today()}
+                        value={f.panDob}
+                        onChange={(e) => set('panDob', e.target.value)}
+                        readOnly={panLocked || panChk.loading}
+                      />
+                    </label>
+                  )}
+                  {!isForeign && (
+                    <div className="span2 pan-verify">
+                      {!panLocked && (
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          onClick={() => void verifyPan()}
+                          disabled={!panReady || panChk.loading || panVerified}
                         >
-                          <option value="">
-                            {panChk.loading
-                              ? 'Fetching GSTINs…'
-                              : gstList.length
-                                ? 'Select GSTIN…'
-                                : 'No GSTINs found for this PAN'}
-                          </option>
-                          {gstList.map((g) => (
-                            <option key={g.gstin} value={g.gstin}>
-                              {g.gstin}
-                              {g.authStatus ? ` (${g.authStatus})` : ''}
-                            </option>
-                          ))}
-                          <option value="__other__">Other (enter manually)</option>
-                        </select>
-                        {gstOther && (
+                          {panChk.loading
+                            ? 'Verifying…'
+                            : panStatus === 'failed' || panStatus === 'partially_matched'
+                              ? 'Verify again'
+                              : 'Verify PAN'}
+                        </button>
+                      )}
+                      <span className="pan-verify__state" role="status">
+                        <span className={`pill pill--${PAN_STATUS_TONE[panStatus]}`}>
+                          {PAN_CHECK_STATUS_LABELS[panStatus]}
+                        </span>
+                        <span
+                          className={
+                            panStatus === 'failed' || panStatus === 'partially_matched'
+                              ? 'field-err'
+                              : 'field-cap'
+                          }
+                        >
+                          {panLocked
+                            ? 'PAN verified when this case was raised.'
+                            : panStatus === 'not_initiated'
+                              ? 'Enter the PAN, holder name and date, then verify. The rest of the form opens once they all match.'
+                              : panStatus === 'in_progress'
+                                ? 'Checking with the income-tax records. This can take up to two minutes.'
+                                : panStatus === 'verified'
+                                  ? 'PAN, name and date all match.'
+                                  : panChk.result?.message}
+                        </span>
+                      </span>
+                      {panVerified && msmeChk.loading ? (
+                        <span className="field-cap">Checking MSME / Udyam registration…</span>
+                      ) : panVerified && msmeChk.result && !msmeChk.result.verified ? (
+                        <span className="field-cap">
+                          {msmeChk.result.message ?? 'No MSME / Udyam registration for this PAN.'}
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
+                  {panVerified && panLocked && (
+                    <label>
+                      GST No.
+                      <div className="field-action">
+                        <div className="field-action__input">
                           <input
                             value={f.gstin}
                             onChange={(e) => set('gstin', e.target.value.toUpperCase())}
                             placeholder="27ABCDE1234F1Z5"
                             maxLength={15}
                             className={gstErr ? 'is-invalid' : ''}
-                            style={{ marginTop: 6 }}
                           />
-                        )}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          onClick={verifyGst}
+                          disabled={
+                            gstChk.loading || !/^[0-9A-Z]{15}$/.test(f.gstin.trim().toUpperCase())
+                          }
+                        >
+                          {gstChk.loading ? 'Fetching GST details…' : 'Fetch GST details'}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn--sm"
-                        onClick={verifyGst}
-                        disabled={
-                          gstChk.loading || !/^[0-9A-Z]{15}$/.test(f.gstin.trim().toUpperCase())
-                        }
-                      >
-                        {gstChk.loading ? 'Fetching GST details…' : 'Fetch GST details'}
-                      </button>
-                    </div>
-                    {gstErr ? (
-                      <span className="field-err">{gstErr}</span>
-                    ) : gstRes?.valid && f.pan ? (
-                      <span className="field-ok">GSTIN valid and matches PAN.</span>
-                    ) : null}
-                    {gstChk.result && !gstChk.result.verified && gstChk.result.message ? (
-                      <span className="field-hint">{gstChk.result.message}</span>
-                    ) : null}
-                  </label>
-                )}
-
-                {/* With a GST registration the type comes from the GST details below; only a vendor
-                  without one (or whose GST lookup failed) has it selected here. */}
-                {constitutionEditable && (
-                  <label className="span2">
-                    Type of constitution
-                    <select
-                      value={f.constitution}
-                      required
-                      onChange={(e) => setConstitution(e.target.value)}
-                    >
-                      <option value="">Select</option>
-                      {CONSTITUTIONS.map((c) => (
-                        <option key={c} value={c}>
-                          {CONSTITUTION_LABELS[c]}
-                        </option>
-                      ))}
-                    </select>
-                    {panSuggestion && f.constitution === panSuggestion.value && (
-                      <span className="field-hint">
-                        {(panSuggestion.note ?? 'Selected from the PAN.') + ' Change it if needed.'}
-                      </span>
-                    )}
-                  </label>
-                )}
-
-                {(noGst || isForeign) && (
-                  <fieldset className="span2 noGst">
-                    <legend>Vendor address</legend>
-                    <div className="grid2">
-                      <label className="span2">
-                        Legal name
-                        <input
-                          required
-                          maxLength={200}
-                          value={f.legalName}
-                          onChange={(e) => set('legalName', e.target.value)}
-                          autoComplete="organization"
-                        />
-                      </label>
-                      <label className="span2">
-                        Full address
-                        <textarea
-                          required
-                          maxLength={500}
-                          rows={2}
-                          value={f.businessAddress}
-                          onChange={(e) => set('businessAddress', e.target.value)}
-                          placeholder="Building, street, area"
-                          autoComplete="street-address"
-                        />
-                      </label>
-                      <label>
-                        Country
-                        <select
-                          required
-                          value={f.addressCountry}
-                          onChange={(e) =>
-                            setF((prev) => ({
-                              ...prev,
-                              addressCountry: e.target.value,
-                              // The state belongs to the previous country.
-                              addressState: '',
-                            }))
-                          }
-                          autoComplete="country-name"
-                        >
-                          <option value="">{countries ? 'Select country…' : 'Loading…'}</option>
-                          {f.addressCountry &&
-                            !countries?.some((c) => c.name === f.addressCountry) && (
-                              <option value={f.addressCountry}>{f.addressCountry}</option>
-                            )}
-                          {countries?.map((c) => (
-                            <option key={c.code} value={c.name}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label>
-                        State
-                        <select
-                          required
-                          value={f.addressState}
-                          onChange={(e) => set('addressState', e.target.value)}
-                          disabled={!f.addressCountry.trim()}
-                          autoComplete="address-level1"
-                        >
-                          <option value="">
-                            {f.addressCountry.trim() ? 'Select state…' : 'Select the country first'}
-                          </option>
-                          {f.addressState && !stateOptions.includes(f.addressState) && (
-                            <option value={f.addressState}>{f.addressState}</option>
-                          )}
-                          {stateOptions.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label>
-                        City
-                        <input
-                          required
-                          maxLength={100}
-                          value={f.addressCity}
-                          onChange={(e) => set('addressCity', e.target.value)}
-                          autoComplete="address-level2"
-                        />
-                      </label>
-                      <label>
-                        {pinIndia ? 'PIN code' : 'Zip code'}
-                        <input
-                          required
-                          value={f.addressPostalCode}
-                          onChange={(e) =>
-                            set(
-                              'addressPostalCode',
-                              pinIndia
-                                ? e.target.value.replace(/\D/g, '').slice(0, 6)
-                                : e.target.value.slice(0, 12),
-                            )
-                          }
-                          {...(pinIndia
-                            ? {
-                                inputMode: 'numeric' as const,
-                                pattern: '[1-9][0-9]{5}',
-                                title: 'PIN code must be 6 digits.',
-                              }
-                            : { pattern: '[A-Za-z0-9][A-Za-z0-9 \\-]{1,10}' })}
-                          autoComplete="postal-code"
-                        />
-                      </label>
-                      {incorporationField}
-                      {ownershipField}
-                    </div>
-                  </fieldset>
-                )}
-
-                {/* A foreign vendor: the type of constitution and the services, after the address. */}
-                {isForeign && (
-                  <>
+                      {gstErr ? <span className="field-err">{gstErr}</span> : null}
+                      {gstChk.result && !gstChk.result.verified && gstChk.result.message ? (
+                        <span className="field-hint">{gstChk.result.message}</span>
+                      ) : null}
+                    </label>
+                  )}
+                  {panVerified && !panLocked && (
                     <label>
+                      GST No.
+                      <div className="field-action">
+                        <div className="field-action__input">
+                          <select
+                            value={gstOther ? '__other__' : f.gstin}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              if (v === '__other__') {
+                                setGstOther(true);
+                                set('gstin', '');
+                              } else {
+                                setGstOther(false);
+                                set('gstin', v);
+                              }
+                            }}
+                          >
+                            <option value="">
+                              {panChk.loading
+                                ? 'Fetching GSTINs…'
+                                : gstList.length
+                                  ? 'Select GSTIN…'
+                                  : 'No GSTINs found for this PAN'}
+                            </option>
+                            {gstList.map((g) => (
+                              <option key={g.gstin} value={g.gstin}>
+                                {g.gstin}
+                                {g.authStatus ? ` (${g.authStatus})` : ''}
+                              </option>
+                            ))}
+                            <option value="__other__">Other (enter manually)</option>
+                          </select>
+                          {gstOther && (
+                            <input
+                              value={f.gstin}
+                              onChange={(e) => set('gstin', e.target.value.toUpperCase())}
+                              placeholder="27ABCDE1234F1Z5"
+                              maxLength={15}
+                              className={gstErr ? 'is-invalid' : ''}
+                              style={{ marginTop: 6 }}
+                            />
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          onClick={verifyGst}
+                          disabled={
+                            gstChk.loading || !/^[0-9A-Z]{15}$/.test(f.gstin.trim().toUpperCase())
+                          }
+                        >
+                          {gstChk.loading ? 'Fetching GST details…' : 'Fetch GST details'}
+                        </button>
+                      </div>
+                      {gstErr ? (
+                        <span className="field-err">{gstErr}</span>
+                      ) : gstRes?.valid && f.pan ? (
+                        <span className="field-ok">GSTIN valid and matches PAN.</span>
+                      ) : null}
+                      {gstChk.result && !gstChk.result.verified && gstChk.result.message ? (
+                        <span className="field-hint">{gstChk.result.message}</span>
+                      ) : null}
+                    </label>
+                  )}
+
+                  {/* With a GST registration the type comes from the GST details below; only a vendor
+                  without one (or whose GST lookup failed) has it selected here. */}
+                  {constitutionEditable && (
+                    <label className="span2">
                       Type of constitution
                       <select
                         value={f.constitution}
@@ -2378,1268 +2305,1420 @@ function NewCaseInner() {
                           </option>
                         ))}
                       </select>
+                      {panSuggestion && f.constitution === panSuggestion.value && (
+                        <span className="field-hint">
+                          {(panSuggestion.note ?? 'Selected from the PAN.') +
+                            ' Change it if needed.'}
+                        </span>
+                      )}
                     </label>
-                    <label>
-                      Type of services
-                      <input
-                        required
-                        maxLength={500}
-                        value={f.natureOfService}
-                        onChange={(e) => set('natureOfService', e.target.value)}
-                        placeholder="e.g. Software licences, consulting, logistics"
-                      />
-                    </label>
-                  </>
-                )}
+                  )}
 
-                {panChk.result?.verified && panChk.result.fields && (
-                  <div className="span2 panbox">
-                    <div className="panbox__head">
-                      <strong className="panbox__title">PAN details</strong>
-                      <span className="pill pill--ok">Verified</span>
-                      <span className="muted">income-tax registry</span>
-                    </div>
-                    <dl className="panbox__grid">
-                      <Detail label="Name" value={panChk.result.fields.name} />
-                      <Detail label="PAN status" value={panChk.result.fields.panStatus} />
-                      <Detail
-                        label="Aadhaar link status"
-                        value={panChk.result.fields.aadhaarStatus ?? 'Not available'}
-                      />
-                    </dl>
-                  </div>
-                )}
-
-                {gstChk.result?.verified && gstChk.result.details && (
-                  <div className="span2 panbox">
-                    <div className="panbox__head">
-                      <strong className="panbox__title">GST registration</strong>
-                      <span
-                        className={`pill ${
-                          /active/i.test(gstChk.result.details.gstStatus ?? '')
-                            ? 'pill--ok'
-                            : 'pill--warn'
-                        }`}
-                      >
-                        {gstChk.result.details.gstStatus ?? 'status unknown'}
-                      </span>
-                      <span className="muted">{gstChk.result.details.gstin}</span>
-                    </div>
-                    <dl className="panbox__grid">
-                      <Detail label="Legal name" value={gstChk.result.details.legalName} />
-                      <Detail label="Trade name" value={gstChk.result.details.tradeName} />
-                      <Detail
-                        label="Constitution of business"
-                        value={gstChk.result.details.constitutionOfBusiness}
-                      />
-                      <Detail label="Taxpayer type" value={gstChk.result.details.taxPayerType} />
-                      <Detail label="GST status" value={gstChk.result.details.gstStatus} />
-                      <Detail
-                        label="Registration date"
-                        value={gstChk.result.details.registrationDate}
-                      />
-                      <Detail
-                        label="Principal place of business"
-                        value={gstChk.result.details.principalAddress}
-                      />
-                      <Detail label="State" value={gstChk.result.details.state} />
-                      <Detail label="City" value={gstChk.result.details.city} />
-                      <Detail label="Pincode" value={gstChk.result.details.pincode} />
-                    </dl>
-                    {gstChk.result.details.latestFiling && (
-                      <div className="panbox__sub">
-                        <h3>Latest filing</h3>
-                        <dl className="panbox__grid">
-                          <Detail
-                            label="Filing year"
-                            value={gstChk.result.details.latestFiling.filingYear}
+                  {(noGst || isForeign) && (
+                    <fieldset className="span2 noGst">
+                      <legend>Vendor address</legend>
+                      <div className="grid2">
+                        <label className="span2">
+                          Legal name
+                          <input
+                            required
+                            maxLength={200}
+                            value={f.legalName}
+                            onChange={(e) => set('legalName', e.target.value)}
+                            autoComplete="organization"
                           />
-                          <Detail
-                            label="Period"
-                            value={gstChk.result.details.latestFiling.monthOfFiling}
+                        </label>
+                        <label className="span2">
+                          Full address
+                          <textarea
+                            required
+                            maxLength={500}
+                            rows={2}
+                            value={f.businessAddress}
+                            onChange={(e) => set('businessAddress', e.target.value)}
+                            placeholder="Building, street, area"
+                            autoComplete="street-address"
                           />
-                          <Detail
-                            label="Return type"
-                            value={gstChk.result.details.latestFiling.gstType}
-                          />
-                          <Detail
-                            label="Mode"
-                            value={gstChk.result.details.latestFiling.methodOfFilling}
-                          />
-                          <Detail
-                            label="Filed on"
-                            value={gstChk.result.details.latestFiling.dateOfFiling}
-                          />
-                          <Detail
-                            label="Status"
-                            value={gstChk.result.details.latestFiling.gstStatus}
-                          />
-                        </dl>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {unlocked && !(noGst || isForeign) && (
-                  <>
-                    {incorporationField}
-                    {ownershipField}
-                  </>
-                )}
-
-                {msmeChk.result?.verified && msmeChk.result.details && (
-                  <div className="span2 panbox">
-                    <div className="panbox__head">
-                      <strong className="panbox__title">MSME / Udyam registration</strong>
-                      <span className="pill pill--ok">
-                        {msmeChk.result.details.enterpriseType ?? 'Registered'}
-                      </span>
-                      <span className="muted">{msmeChk.result.pan}</span>
-                    </div>
-                    <dl className="panbox__grid">
-                      <Detail
-                        label="Udyam / MSME number"
-                        value={msmeChk.result.details.udyamNumber}
-                      />
-                      <Detail
-                        label="Registration date"
-                        value={msmeChk.result.details.registrationDate}
-                      />
-                      <Detail
-                        label="Organization type"
-                        value={msmeChk.result.details.organizationType}
-                      />
-                      <Detail
-                        label="Enterprise type"
-                        value={msmeChk.result.details.enterpriseType}
-                      />
-                      <Detail label="Enterprise name" value={msmeChk.result.details.officialName} />
-                      <Detail label="Major activity" value={msmeChk.result.details.majorActivity} />
-                    </dl>
-                  </div>
-                )}
-              </div>
-            </section>
-
-            {unlocked && (
-              <>
-                <section className="card">
-                  <SectionTitle icon="bank">Bank details</SectionTitle>
-                  <div className="grid2">
-                    {isForeign && (
-                      <label className="span2">
-                        Account holder name
-                        <input
-                          required
-                          maxLength={200}
-                          value={f.bankHolderName}
-                          onChange={(e) => set('bankHolderName', e.target.value)}
-                          placeholder="As registered with the bank"
-                        />
-                      </label>
-                    )}
-                    <label>
-                      Bank account no.
-                      <input
-                        required={isForeign}
-                        maxLength={isForeign ? 34 : undefined}
-                        value={f.bankAccount}
-                        onChange={(e) => set('bankAccount', e.target.value)}
-                        placeholder={isForeign ? 'Account number or IBAN' : undefined}
-                      />
-                    </label>
-                    {isForeign ? (
-                      <label>
-                        SWIFT code
-                        <input
-                          required
-                          value={f.swiftCode}
-                          onChange={(e) =>
-                            set('swiftCode', e.target.value.toUpperCase().replace(/\s+/g, ''))
-                          }
-                          placeholder="DEUTDEFF500"
-                          maxLength={11}
-                          className={swiftErr ? 'is-invalid' : ''}
-                        />
-                        {swiftErr && <span className="field-err">{swiftErr}</span>}
-                      </label>
-                    ) : (
-                      <label>
-                        IFSC code
-                        <input
-                          value={f.ifsc}
-                          onChange={(e) => set('ifsc', e.target.value.toUpperCase())}
-                          placeholder="HDFC0001234"
-                          maxLength={11}
-                          className={ifscErr ? 'is-invalid' : ''}
-                        />
-                        {ifscErr ? (
-                          <span className="field-err">{ifscErr}</span>
-                        ) : ifscBusy ? (
-                          <span className="field-hint">Looking up bank…</span>
-                        ) : ifscNote ? (
-                          <span className="field-hint">{ifscNote}</span>
-                        ) : null}
-                      </label>
-                    )}
-                    <label>
-                      Bank name
-                      <input
-                        value={f.bankName}
-                        onChange={(e) => set('bankName', e.target.value)}
-                        placeholder={isForeign ? undefined : 'Auto-filled from IFSC'}
-                      />
-                    </label>
-                    <label>
-                      Branch
-                      <input
-                        value={f.branch}
-                        onChange={(e) => set('branch', e.target.value)}
-                        placeholder={isForeign ? undefined : 'Auto-filled from IFSC'}
-                      />
-                    </label>
-
-                    {/* Penny-less verification works only for Indian accounts (IFSC). */}
-                    {!isForeign && (
-                      <>
-                        <div className="span2 row-actions">
-                          <button
-                            type="button"
-                            className="btn btn--sm"
-                            onClick={verifyBank}
-                            disabled={
-                              bankChk.loading ||
-                              !/^\d{5,20}$/.test(f.bankAccount.replace(/\s+/g, '')) ||
-                              !validateIfsc(f.ifsc.trim().toUpperCase()).valid
+                        </label>
+                        <label>
+                          Country
+                          <select
+                            required
+                            value={f.addressCountry}
+                            onChange={(e) =>
+                              setF((prev) => ({
+                                ...prev,
+                                addressCountry: e.target.value,
+                                // The state belongs to the previous country.
+                                addressState: '',
+                              }))
                             }
+                            autoComplete="country-name"
                           >
-                            {bankChk.loading ? 'Verifying account…' : 'Verify account'}
-                          </button>
-                        </div>
-
-                        {bankChk.result && !bankChk.result.verified && bankChk.result.message ? (
-                          <div className="span2 namematch namematch--warn">
-                            {bankChk.result.message}
-                          </div>
-                        ) : null}
-
-                        {bankChk.result?.verified && bankChk.result.details && (
-                          <div className="span2 panbox">
-                            <div className="panbox__head">
-                              <span
-                                className={`pill ${bankChk.result.details.active ? 'pill--ok' : 'pill--warn'}`}
-                              >
-                                Account {bankChk.result.details.active ? 'active' : 'inactive'}
-                              </span>
-                              <span className="muted">
-                                {bankChk.result.details.ifsc} · penny-less verification
-                              </span>
-                            </div>
-                            <dl className="panbox__grid">
-                              <Detail
-                                label="Account holder name"
-                                value={bankChk.result.details.holderName}
-                              />
-                              <Detail
-                                label="Account number"
-                                value={
-                                  bankChk.result.details.accountNumber?.includes('\u2022')
-                                    ? f.bankAccount
-                                    : bankChk.result.details.accountNumber
-                                }
-                              />
-                              <Detail label="IFSC" value={bankChk.result.details.ifsc} />
-                              <Detail
-                                label="Active status"
-                                value={
-                                  bankChk.result.details.active === true
-                                    ? 'Active'
-                                    : bankChk.result.details.active === false
-                                      ? 'Inactive'
-                                      : (bankChk.result.details.activeStatus ?? 'Unknown')
-                                }
-                              />
-                            </dl>
-                            {bankChk.result.nameMatch && (
-                              <div
-                                className={`namematch ${bankChk.result.nameMatch.matched ? 'namematch--ok' : 'namematch--warn'}`}
-                              >
-                                {bankChk.result.nameMatch.matched ? (
-                                  <>
-                                    Holder name matches the{' '}
-                                    {bankChk.result.nameMatch.matchedAgainst} (
-                                    {bankChk.result.nameMatch.score}%).
-                                  </>
-                                ) : (
-                                  <>
-                                    Holder name does <strong>not</strong> match (best{' '}
-                                    {bankChk.result.nameMatch.score}% vs{' '}
-                                    {bankChk.result.nameMatch.matchedAgainst ??
-                                      'PAN/legal/trade name'}
-                                    ). At least 80% is required — confirm the account belongs to the
-                                    vendor.
-                                  </>
-                                )}
-                              </div>
+                            <option value="">{countries ? 'Select country…' : 'Loading…'}</option>
+                            {f.addressCountry &&
+                              !countries?.some((c) => c.name === f.addressCountry) && (
+                                <option value={f.addressCountry}>{f.addressCountry}</option>
+                              )}
+                            {countries?.map((c) => (
+                              <option key={c.code} value={c.name}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          State
+                          <select
+                            required
+                            value={f.addressState}
+                            onChange={(e) => set('addressState', e.target.value)}
+                            disabled={!f.addressCountry.trim()}
+                            autoComplete="address-level1"
+                          >
+                            <option value="">
+                              {f.addressCountry.trim()
+                                ? 'Select state…'
+                                : 'Select the country first'}
+                            </option>
+                            {f.addressState && !stateOptions.includes(f.addressState) && (
+                              <option value={f.addressState}>{f.addressState}</option>
                             )}
-                            {bankChk.result.nameMatch === undefined && (
-                              <div className="namematch namematch--warn">
-                                Verify the PAN or GST first so the holder name can be matched
-                                against the vendor&apos;s name.
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </section>
+                            {stateOptions.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          City
+                          <input
+                            required
+                            maxLength={100}
+                            value={f.addressCity}
+                            onChange={(e) => set('addressCity', e.target.value)}
+                            autoComplete="address-level2"
+                          />
+                        </label>
+                        <label>
+                          {pinIndia ? 'PIN code' : 'Zip code'}
+                          <input
+                            required
+                            value={f.addressPostalCode}
+                            onChange={(e) =>
+                              set(
+                                'addressPostalCode',
+                                pinIndia
+                                  ? e.target.value.replace(/\D/g, '').slice(0, 6)
+                                  : e.target.value.slice(0, 12),
+                              )
+                            }
+                            {...(pinIndia
+                              ? {
+                                  inputMode: 'numeric' as const,
+                                  pattern: '[1-9][0-9]{5}',
+                                  title: 'PIN code must be 6 digits.',
+                                }
+                              : { pattern: '[A-Za-z0-9][A-Za-z0-9 \\-]{1,10}' })}
+                            autoComplete="postal-code"
+                          />
+                        </label>
+                        {incorporationField}
+                        {ownershipField}
+                      </div>
+                    </fieldset>
+                  )}
 
-                <section className="card">
-                  <SectionTitle icon="pencil">Authorized signatory</SectionTitle>
-                  <div className="grid2">
-                    <label>
-                      {isForeign ? 'Name' : 'Name (as per Aadhaar)'}
-                      <input
-                        required
-                        value={f.signatoryName}
-                        onChange={(e) => set('signatoryName', e.target.value)}
-                        placeholder={isForeign ? 'Full name' : 'Full name as on Aadhaar'}
-                      />
-                    </label>
-                    {!isForeign && (
+                  {/* A foreign vendor: the type of constitution and the services, after the address. */}
+                  {isForeign && (
+                    <>
                       <label>
-                        PAN No.
+                        Type of constitution
+                        <select
+                          value={f.constitution}
+                          required
+                          onChange={(e) => setConstitution(e.target.value)}
+                        >
+                          <option value="">Select</option>
+                          {CONSTITUTIONS.map((c) => (
+                            <option key={c} value={c}>
+                              {CONSTITUTION_LABELS[c]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Type of services
                         <input
                           required
-                          value={f.signatoryPan}
-                          onChange={(e) => set('signatoryPan', e.target.value.toUpperCase())}
-                          placeholder="ABCDE1234F"
-                          maxLength={10}
-                          className={sigPanErr ? 'is-invalid' : ''}
+                          maxLength={500}
+                          value={f.natureOfService}
+                          onChange={(e) => set('natureOfService', e.target.value)}
+                          placeholder="e.g. Software licences, consulting, logistics"
                         />
-                        {sigPanErr ? <span className="field-err">{sigPanErr}</span> : null}
                       </label>
-                    )}
-                    <label>
-                      {isForeign ? 'Contact No.' : 'Mobile No.'}
-                      <input
-                        required
-                        value={f.signatoryMobile}
-                        onChange={(e) =>
-                          set(
-                            'signatoryMobile',
-                            isForeign
-                              ? e.target.value.replace(/[^\d+ -]/g, '').slice(0, 20)
-                              : e.target.value.replace(/\D/g, '').slice(0, 10),
-                          )
-                        }
-                        placeholder={isForeign ? '+44 20 7946 0958' : '9876543210'}
-                        inputMode="tel"
-                        maxLength={isForeign ? 20 : 10}
-                        className={sigMobileErr ? 'is-invalid' : ''}
-                      />
-                      {sigMobileErr ? <span className="field-err">{sigMobileErr}</span> : null}
-                    </label>
-                    <label>
-                      Email ID
-                      <input
-                        type="email"
-                        required
-                        value={f.signatoryEmail}
-                        onChange={(e) => set('signatoryEmail', e.target.value)}
-                        placeholder="name@company.com"
-                        className={sigEmailErr ? 'is-invalid' : ''}
-                      />
-                      {sigEmailErr ? <span className="field-err">{sigEmailErr}</span> : null}
-                    </label>
-                  </div>
-                </section>
+                    </>
+                  )}
 
-                <section className="card">
-                  <SectionTitle icon="user">Business SPOC</SectionTitle>
-                  <label className="checkbox" style={{ marginBottom: 12 }}>
-                    <input
-                      type="checkbox"
-                      checked={spocSame}
-                      onChange={(e) => setSpocSame(e.target.checked)}
+                  {panChk.result?.verified && panChk.result.fields && (
+                    <div className="span2 panbox">
+                      <div className="panbox__head">
+                        <strong className="panbox__title">PAN details</strong>
+                        <span className="pill pill--ok">Verified</span>
+                        <span className="muted">income-tax registry</span>
+                      </div>
+                      <dl className="panbox__grid">
+                        <Detail label="Name" value={panChk.result.fields.name} />
+                        <Detail label="PAN status" value={panChk.result.fields.panStatus} />
+                        <Detail
+                          label="Aadhaar link status"
+                          value={panChk.result.fields.aadhaarStatus ?? 'Not available'}
+                        />
+                      </dl>
+                    </div>
+                  )}
+
+                  {gstChk.result?.verified && gstChk.result.details && (
+                    <div className="span2 panbox">
+                      <div className="panbox__head">
+                        <strong className="panbox__title">GST registration</strong>
+                        <span
+                          className={`pill ${
+                            /active/i.test(gstChk.result.details.gstStatus ?? '')
+                              ? 'pill--ok'
+                              : 'pill--warn'
+                          }`}
+                        >
+                          {gstChk.result.details.gstStatus ?? 'status unknown'}
+                        </span>
+                        <span className="muted">{gstChk.result.details.gstin}</span>
+                      </div>
+                      <dl className="panbox__grid">
+                        <Detail label="Legal name" value={gstChk.result.details.legalName} />
+                        <Detail label="Trade name" value={gstChk.result.details.tradeName} />
+                        <Detail
+                          label="Constitution of business"
+                          value={gstChk.result.details.constitutionOfBusiness}
+                        />
+                        <Detail label="Taxpayer type" value={gstChk.result.details.taxPayerType} />
+                        <Detail label="GST status" value={gstChk.result.details.gstStatus} />
+                        <Detail
+                          label="Registration date"
+                          value={gstChk.result.details.registrationDate}
+                        />
+                        <Detail
+                          label="Principal place of business"
+                          value={gstChk.result.details.principalAddress}
+                        />
+                        <Detail label="State" value={gstChk.result.details.state} />
+                        <Detail label="City" value={gstChk.result.details.city} />
+                        <Detail label="Pincode" value={gstChk.result.details.pincode} />
+                      </dl>
+                      {gstChk.result.details.latestFiling && (
+                        <div className="panbox__sub">
+                          <h3>Latest filing</h3>
+                          <dl className="panbox__grid">
+                            <Detail
+                              label="Filing year"
+                              value={gstChk.result.details.latestFiling.filingYear}
+                            />
+                            <Detail
+                              label="Period"
+                              value={gstChk.result.details.latestFiling.monthOfFiling}
+                            />
+                            <Detail
+                              label="Return type"
+                              value={gstChk.result.details.latestFiling.gstType}
+                            />
+                            <Detail
+                              label="Mode"
+                              value={gstChk.result.details.latestFiling.methodOfFilling}
+                            />
+                            <Detail
+                              label="Filed on"
+                              value={gstChk.result.details.latestFiling.dateOfFiling}
+                            />
+                            <Detail
+                              label="Status"
+                              value={gstChk.result.details.latestFiling.gstStatus}
+                            />
+                          </dl>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {unlocked && !(noGst || isForeign) && (
+                    <>
+                      {incorporationField}
+                      {ownershipField}
+                    </>
+                  )}
+
+                  {msmeChk.result?.verified && msmeChk.result.details && (
+                    <div className="span2 panbox">
+                      <div className="panbox__head">
+                        <strong className="panbox__title">MSME / Udyam registration</strong>
+                        <span className="pill pill--ok">
+                          {msmeChk.result.details.enterpriseType ?? 'Registered'}
+                        </span>
+                        <span className="muted">{msmeChk.result.pan}</span>
+                      </div>
+                      <dl className="panbox__grid">
+                        <Detail
+                          label="Udyam / MSME number"
+                          value={msmeChk.result.details.udyamNumber}
+                        />
+                        <Detail
+                          label="Registration date"
+                          value={msmeChk.result.details.registrationDate}
+                        />
+                        <Detail
+                          label="Organization type"
+                          value={msmeChk.result.details.organizationType}
+                        />
+                        <Detail
+                          label="Enterprise type"
+                          value={msmeChk.result.details.enterpriseType}
+                        />
+                        <Detail
+                          label="Enterprise name"
+                          value={msmeChk.result.details.officialName}
+                        />
+                        <Detail
+                          label="Major activity"
+                          value={msmeChk.result.details.majorActivity}
+                        />
+                      </dl>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {unlocked && (
+                <>
+                  <section className="card">
+                    <SectionTitle icon="bank">Bank details</SectionTitle>
+                    <div className="grid2">
+                      {isForeign && (
+                        <label className="span2">
+                          Account holder name
+                          <input
+                            required
+                            maxLength={200}
+                            value={f.bankHolderName}
+                            onChange={(e) => set('bankHolderName', e.target.value)}
+                            placeholder="As registered with the bank"
+                          />
+                        </label>
+                      )}
+                      <label>
+                        Bank account no.
+                        <input
+                          required={isForeign}
+                          maxLength={isForeign ? 34 : undefined}
+                          value={f.bankAccount}
+                          onChange={(e) => set('bankAccount', e.target.value)}
+                          placeholder={isForeign ? 'Account number or IBAN' : undefined}
+                        />
+                      </label>
+                      {isForeign ? (
+                        <label>
+                          SWIFT code
+                          <input
+                            required
+                            value={f.swiftCode}
+                            onChange={(e) =>
+                              set('swiftCode', e.target.value.toUpperCase().replace(/\s+/g, ''))
+                            }
+                            placeholder="DEUTDEFF500"
+                            maxLength={11}
+                            className={swiftErr ? 'is-invalid' : ''}
+                          />
+                          {swiftErr && <span className="field-err">{swiftErr}</span>}
+                        </label>
+                      ) : (
+                        <label>
+                          IFSC code
+                          <input
+                            value={f.ifsc}
+                            onChange={(e) => set('ifsc', e.target.value.toUpperCase())}
+                            placeholder="HDFC0001234"
+                            maxLength={11}
+                            className={ifscErr ? 'is-invalid' : ''}
+                          />
+                          {ifscErr ? (
+                            <span className="field-err">{ifscErr}</span>
+                          ) : ifscBusy ? (
+                            <span className="field-hint">Looking up bank…</span>
+                          ) : ifscNote ? (
+                            <span className="field-hint">{ifscNote}</span>
+                          ) : null}
+                        </label>
+                      )}
+                      <label>
+                        Bank name
+                        <input
+                          value={f.bankName}
+                          onChange={(e) => set('bankName', e.target.value)}
+                          placeholder={isForeign ? undefined : 'Auto-filled from IFSC'}
+                        />
+                      </label>
+                      <label>
+                        Branch
+                        <input
+                          value={f.branch}
+                          onChange={(e) => set('branch', e.target.value)}
+                          placeholder={isForeign ? undefined : 'Auto-filled from IFSC'}
+                        />
+                      </label>
+
+                      {/* Penny-less verification works only for Indian accounts (IFSC). */}
+                      {!isForeign && (
+                        <>
+                          <div className="span2 row-actions">
+                            <button
+                              type="button"
+                              className="btn btn--sm"
+                              onClick={verifyBank}
+                              disabled={
+                                bankChk.loading ||
+                                !/^\d{5,20}$/.test(f.bankAccount.replace(/\s+/g, '')) ||
+                                !validateIfsc(f.ifsc.trim().toUpperCase()).valid
+                              }
+                            >
+                              {bankChk.loading ? 'Verifying account…' : 'Verify account'}
+                            </button>
+                          </div>
+
+                          {bankChk.result && !bankChk.result.verified && bankChk.result.message ? (
+                            <div className="span2 namematch namematch--warn">
+                              {bankChk.result.message}
+                            </div>
+                          ) : null}
+
+                          {bankChk.result?.verified && bankChk.result.details && (
+                            <div className="span2 panbox">
+                              <div className="panbox__head">
+                                <span
+                                  className={`pill ${bankChk.result.details.active ? 'pill--ok' : 'pill--warn'}`}
+                                >
+                                  Account {bankChk.result.details.active ? 'active' : 'inactive'}
+                                </span>
+                                <span className="muted">
+                                  {bankChk.result.details.ifsc} · penny-less verification
+                                </span>
+                              </div>
+                              <dl className="panbox__grid">
+                                <Detail
+                                  label="Account holder name"
+                                  value={bankChk.result.details.holderName}
+                                />
+                                <Detail
+                                  label="Account number"
+                                  value={
+                                    bankChk.result.details.accountNumber?.includes('\u2022')
+                                      ? f.bankAccount
+                                      : bankChk.result.details.accountNumber
+                                  }
+                                />
+                                <Detail label="IFSC" value={bankChk.result.details.ifsc} />
+                                <Detail
+                                  label="Active status"
+                                  value={
+                                    bankChk.result.details.active === true
+                                      ? 'Active'
+                                      : bankChk.result.details.active === false
+                                        ? 'Inactive'
+                                        : (bankChk.result.details.activeStatus ?? 'Unknown')
+                                  }
+                                />
+                              </dl>
+                              {bankChk.result.nameMatch && (
+                                <div
+                                  className={`namematch ${bankChk.result.nameMatch.matched ? 'namematch--ok' : 'namematch--warn'}`}
+                                >
+                                  {bankChk.result.nameMatch.matched ? (
+                                    <>
+                                      Holder name matches the{' '}
+                                      {bankChk.result.nameMatch.matchedAgainst} (
+                                      {bankChk.result.nameMatch.score}%).
+                                    </>
+                                  ) : (
+                                    <>
+                                      Holder name does <strong>not</strong> match (best{' '}
+                                      {bankChk.result.nameMatch.score}% vs{' '}
+                                      {bankChk.result.nameMatch.matchedAgainst ??
+                                        'PAN/legal/trade name'}
+                                      ). At least 80% is required — confirm the account belongs to
+                                      the vendor.
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                              {bankChk.result.nameMatch === undefined && (
+                                <div className="namematch namematch--warn">
+                                  Verify the PAN or GST first so the holder name can be matched
+                                  against the vendor&apos;s name.
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </section>
+
+                  <section className="card">
+                    <SectionTitle icon="pencil">Authorized signatory</SectionTitle>
+                    <div className="grid2">
+                      <label>
+                        {isForeign ? 'Name' : 'Name (as per Aadhaar)'}
+                        <input
+                          required
+                          value={f.signatoryName}
+                          onChange={(e) => set('signatoryName', e.target.value)}
+                          placeholder={isForeign ? 'Full name' : 'Full name as on Aadhaar'}
+                        />
+                      </label>
+                      {!isForeign && (
+                        <label>
+                          PAN No.
+                          <input
+                            required
+                            value={f.signatoryPan}
+                            onChange={(e) => set('signatoryPan', e.target.value.toUpperCase())}
+                            placeholder="ABCDE1234F"
+                            maxLength={10}
+                            className={sigPanErr ? 'is-invalid' : ''}
+                          />
+                          {sigPanErr ? <span className="field-err">{sigPanErr}</span> : null}
+                        </label>
+                      )}
+                      <label>
+                        {isForeign ? 'Contact No.' : 'Mobile No.'}
+                        <input
+                          required
+                          value={f.signatoryMobile}
+                          onChange={(e) =>
+                            set(
+                              'signatoryMobile',
+                              isForeign
+                                ? e.target.value.replace(/[^\d+ -]/g, '').slice(0, 20)
+                                : e.target.value.replace(/\D/g, '').slice(0, 10),
+                            )
+                          }
+                          placeholder={isForeign ? '+44 20 7946 0958' : '9876543210'}
+                          inputMode="tel"
+                          maxLength={isForeign ? 20 : 10}
+                          className={sigMobileErr ? 'is-invalid' : ''}
+                        />
+                        {sigMobileErr ? <span className="field-err">{sigMobileErr}</span> : null}
+                      </label>
+                      <label>
+                        Email ID
+                        <input
+                          type="email"
+                          required
+                          value={f.signatoryEmail}
+                          onChange={(e) => set('signatoryEmail', e.target.value)}
+                          placeholder="name@company.com"
+                          className={sigEmailErr ? 'is-invalid' : ''}
+                        />
+                        {sigEmailErr ? <span className="field-err">{sigEmailErr}</span> : null}
+                      </label>
+                    </div>
+                  </section>
+
+                  <section className="card">
+                    <SectionTitle icon="user">Business SPOC</SectionTitle>
+                    <label className="checkbox" style={{ marginBottom: 12 }}>
+                      <input
+                        type="checkbox"
+                        checked={spocSame}
+                        onChange={(e) => setSpocSame(e.target.checked)}
+                      />
+                      Same as authorised signatory
+                    </label>
+                    <div className="grid2">
+                      <label>
+                        SPOC name
+                        <input
+                          required
+                          value={f.contactName}
+                          disabled={spocSame}
+                          onChange={(e) => set('contactName', e.target.value)}
+                          placeholder="Full name"
+                        />
+                      </label>
+                      <label>
+                        SPOC email
+                        <input
+                          type="email"
+                          required
+                          value={f.contactEmail}
+                          disabled={spocSame}
+                          onChange={(e) => set('contactEmail', e.target.value)}
+                          placeholder="name@company.com"
+                          className={spocEmailErr ? 'is-invalid' : ''}
+                        />
+                        {spocEmailErr && !spocSame ? (
+                          <span className="field-err">{spocEmailErr}</span>
+                        ) : null}
+                      </label>
+                      <label>
+                        SPOC phone
+                        <input
+                          required
+                          value={f.contactPhone}
+                          disabled={spocSame}
+                          onChange={(e) =>
+                            set(
+                              'contactPhone',
+                              isForeign
+                                ? e.target.value.replace(/[^\d+ -]/g, '').slice(0, 20)
+                                : e.target.value.replace(/\D/g, '').slice(0, 10),
+                            )
+                          }
+                          placeholder={isForeign ? '+44 20 7946 0958' : '9876543210'}
+                          inputMode="tel"
+                          maxLength={isForeign ? 20 : 10}
+                          className={spocPhoneErr ? 'is-invalid' : ''}
+                        />
+                        {spocPhoneErr && !spocSame ? (
+                          <span className="field-err">{spocPhoneErr}</span>
+                        ) : null}
+                      </label>
+                    </div>
+                  </section>
+
+                  <div className="req__actions">
+                    <button className="btn" type="button" onClick={() => goTo(1)}>
+                      Next
+                    </button>
+                    {draftControls}
+                  </div>
+                </>
+              )}
+            </fieldset>
+          </div>
+
+          <div data-step="1" hidden={step !== 1 && step !== REVIEW_STEP}>
+            {step === REVIEW_STEP && (
+              <ReviewBar title="Team structure" onEdit={viewMode ? undefined : () => goTo(1)} />
+            )}
+            <fieldset className="formstep" disabled={step === REVIEW_STEP}>
+              {unlocked && (
+                <>
+                  <section className="card">
+                    <SectionTitle icon="users">Team structure</SectionTitle>
+                    <TeamStructureEditor
+                      info={teamInfo}
+                      overrides={teamOv}
+                      onChange={setTeamOv}
+                      proposers={kind === 'resubmit' ? undefined : proposers}
+                      proposerId={proposerId}
+                      onProposerChange={(id) => {
+                        // A different proposer has a different team, so earlier changes no longer apply.
+                        setTeamOv({});
+                        setProposerId(id);
+                      }}
                     />
-                    Same as authorised signatory
-                  </label>
-                  <div className="grid2">
-                    <label>
-                      SPOC name
-                      <input
-                        required
-                        value={f.contactName}
-                        disabled={spocSame}
-                        onChange={(e) => set('contactName', e.target.value)}
-                        placeholder="Full name"
-                      />
-                    </label>
-                    <label>
-                      SPOC email
-                      <input
-                        type="email"
-                        required
-                        value={f.contactEmail}
-                        disabled={spocSame}
-                        onChange={(e) => set('contactEmail', e.target.value)}
-                        placeholder="name@company.com"
-                        className={spocEmailErr ? 'is-invalid' : ''}
-                      />
-                      {spocEmailErr && !spocSame ? (
-                        <span className="field-err">{spocEmailErr}</span>
-                      ) : null}
-                    </label>
-                    <label>
-                      SPOC phone
-                      <input
-                        required
-                        value={f.contactPhone}
-                        disabled={spocSame}
-                        onChange={(e) =>
-                          set(
-                            'contactPhone',
-                            isForeign
-                              ? e.target.value.replace(/[^\d+ -]/g, '').slice(0, 20)
-                              : e.target.value.replace(/\D/g, '').slice(0, 10),
-                          )
-                        }
-                        placeholder={isForeign ? '+44 20 7946 0958' : '9876543210'}
-                        inputMode="tel"
-                        maxLength={isForeign ? 20 : 10}
-                        className={spocPhoneErr ? 'is-invalid' : ''}
-                      />
-                      {spocPhoneErr && !spocSame ? (
-                        <span className="field-err">{spocPhoneErr}</span>
-                      ) : null}
-                    </label>
+                  </section>
+
+                  <div className="req__actions">
+                    <button className="btn btn--ghost" type="button" onClick={() => goTo(0)}>
+                      Back
+                    </button>
+                    <button className="btn" type="button" onClick={() => goTo(2)}>
+                      Next
+                    </button>
+                    {draftControls}
                   </div>
-                </section>
-
-                <div className="req__actions">
-                  <button className="btn" type="button" onClick={() => goTo(1)}>
-                    Next
-                  </button>
-                  {draftControls}
-                </div>
-              </>
+                </>
+              )}
+            </fieldset>
+          </div>
+          <div data-step="2" hidden={step !== 2 && step !== REVIEW_STEP}>
+            {step === REVIEW_STEP && (
+              <ReviewBar title="Questionnaire" onEdit={viewMode ? undefined : () => goTo(2)} />
             )}
-          </fieldset>
-        </div>
+            <fieldset className="formstep" disabled={step === REVIEW_STEP}>
+              {unlocked && (
+                <>
+                  <section className="card">
+                    <SectionTitle icon="shield">Information security</SectionTitle>
+                    <div className="qlist">
+                      {INFOSEC_QUESTIONS.map((q) => {
+                        const val = (f as unknown as Record<string, string>)[q.key];
+                        return (
+                          <div key={q.key} className="qrow">
+                            <span className="qrow__label">{q.label}</span>
+                            <div className="qrow__opts">
+                              <label className="radio">
+                                <input
+                                  type="radio"
+                                  name={q.key}
+                                  checked={val === 'yes'}
+                                  onChange={() => set(q.key as keyof typeof f, 'yes')}
+                                />
+                                Yes
+                              </label>
+                              <label className="radio">
+                                <input
+                                  type="radio"
+                                  name={q.key}
+                                  checked={val === 'no'}
+                                  onChange={() => set(q.key as keyof typeof f, 'no')}
+                                />
+                                No
+                              </label>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
 
-        <div data-step="1" hidden={step !== 1 && step !== REVIEW_STEP}>
-          {step === REVIEW_STEP && (
-            <ReviewBar title="Team structure" onEdit={viewMode ? undefined : () => goTo(1)} />
-          )}
-          <fieldset className="formstep" disabled={step === REVIEW_STEP}>
-            {unlocked && (
-              <>
-                <section className="card">
-                  <SectionTitle icon="users">Team structure</SectionTitle>
-                  <TeamStructureEditor
-                    info={teamInfo}
-                    overrides={teamOv}
-                    onChange={setTeamOv}
-                    proposers={kind === 'resubmit' ? undefined : proposers}
-                    proposerId={proposerId}
-                    onProposerChange={(id) => {
-                      // A different proposer has a different team, so earlier changes no longer apply.
-                      setTeamOv({});
-                      setProposerId(id);
-                    }}
-                  />
-                </section>
-
-                <div className="req__actions">
-                  <button className="btn btn--ghost" type="button" onClick={() => goTo(0)}>
-                    Back
-                  </button>
-                  <button className="btn" type="button" onClick={() => goTo(2)}>
-                    Next
-                  </button>
-                  {draftControls}
-                </div>
-              </>
-            )}
-          </fieldset>
-        </div>
-        <div data-step="2" hidden={step !== 2 && step !== REVIEW_STEP}>
-          {step === REVIEW_STEP && (
-            <ReviewBar title="Questionnaire" onEdit={viewMode ? undefined : () => goTo(2)} />
-          )}
-          <fieldset className="formstep" disabled={step === REVIEW_STEP}>
-            {unlocked && (
-              <>
-                <section className="card">
-                  <SectionTitle icon="shield">Information security</SectionTitle>
-                  <div className="qlist">
-                    {INFOSEC_QUESTIONS.map((q) => {
-                      const val = (f as unknown as Record<string, string>)[q.key];
-                      return (
-                        <div key={q.key} className="qrow">
-                          <span className="qrow__label">{q.label}</span>
+                  <section className="card">
+                    <SectionTitle icon="doc">Vendor agreement</SectionTitle>
+                    <div className="qlist">
+                      {isForeign && (
+                        <div className="qrow">
+                          <span className="qrow__label">
+                            Do you want to proceed with signing the vendor agreement?
+                          </span>
                           <div className="qrow__opts">
                             <label className="radio">
                               <input
                                 type="radio"
-                                name={q.key}
-                                checked={val === 'yes'}
-                                onChange={() => set(q.key as keyof typeof f, 'yes')}
+                                name="signAgreement"
+                                required
+                                checked={f.signAgreement === 'yes'}
+                                onChange={() => set('signAgreement', 'yes')}
                               />
                               Yes
                             </label>
                             <label className="radio">
                               <input
                                 type="radio"
-                                name={q.key}
-                                checked={val === 'no'}
-                                onChange={() => set(q.key as keyof typeof f, 'no')}
+                                name="signAgreement"
+                                required
+                                checked={f.signAgreement === 'no'}
+                                onChange={() =>
+                                  // Not signing: how it would be executed no longer applies.
+                                  setF((prev) => ({
+                                    ...prev,
+                                    signAgreement: 'no',
+                                    agreementMode: '',
+                                  }))
+                                }
                               />
                               No
                             </label>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                <section className="card">
-                  <SectionTitle icon="doc">Vendor agreement</SectionTitle>
-                  <div className="qlist">
-                    {isForeign && (
-                      <div className="qrow">
-                        <span className="qrow__label">
-                          Do you want to proceed with signing the vendor agreement?
-                        </span>
-                        <div className="qrow__opts">
-                          <label className="radio">
-                            <input
-                              type="radio"
-                              name="signAgreement"
-                              required
-                              checked={f.signAgreement === 'yes'}
-                              onChange={() => set('signAgreement', 'yes')}
-                            />
-                            Yes
-                          </label>
-                          <label className="radio">
-                            <input
-                              type="radio"
-                              name="signAgreement"
-                              required
-                              checked={f.signAgreement === 'no'}
-                              onChange={() =>
-                                // Not signing: how it would be executed no longer applies.
-                                setF((prev) => ({
-                                  ...prev,
-                                  signAgreement: 'no',
-                                  agreementMode: '',
-                                }))
-                              }
-                            />
-                            No
-                          </label>
-                        </div>
-                      </div>
-                    )}
-                    {agreementAsked && (
-                      <div className="qrow">
-                        <span className="qrow__label">
-                          How will the vendor agreement be signed?
-                        </span>
-                        <div className="qrow__opts">
-                          <label className="radio">
-                            <input
-                              type="radio"
-                              name="agreementMode"
-                              required
-                              checked={f.agreementMode === 'digital'}
-                              onChange={() => set('agreementMode', 'digital')}
-                            />
-                            Digitally (e-sign)
-                          </label>
-                          <label className="radio">
-                            <input
-                              type="radio"
-                              name="agreementMode"
-                              required
-                              checked={f.agreementMode === 'manual'}
-                              onChange={() => set('agreementMode', 'manual')}
-                            />
-                            Manually (physical signature)
-                          </label>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </section>
-
-                {agencyAsked && (
-                  <section className="card">
-                    <SectionTitle icon="briefcase">Agency details</SectionTitle>
-                    <div className="grid2 grid2--even">
-                      <MultiSelect
-                        label="Loan product"
-                        options={opts('loan_product')}
-                        value={f.agencyLoanProducts}
-                        onChange={(v) => setList('agencyLoanProducts', v)}
-                      />
-                      <MultiSelect
-                        label="Bucket(s)"
-                        options={opts('bucket')}
-                        value={f.agencyBuckets}
-                        onChange={(v) => setList('agencyBuckets', v)}
-                      />
-                      <MultiSelect
-                        label="Products"
-                        options={opts('agency_product')}
-                        value={f.agencyProducts}
-                        onChange={(v) => setList('agencyProducts', v)}
-                      />
-                      <label>
-                        <span>
-                          Is the agency related to Hero FinCorp or any group company of Hero?
-                          <span className="req-star" aria-hidden="true">
-                            {' '}
-                            *
+                      )}
+                      {agreementAsked && (
+                        <div className="qrow">
+                          <span className="qrow__label">
+                            How will the vendor agreement be signed?
                           </span>
-                        </span>
-                        <select
-                          required
-                          value={f.agencyRelatedParty}
-                          onChange={(e) => set('agencyRelatedParty', e.target.value)}
-                        >
-                          <option value="">Select…</option>
-                          {[
-                            ...opts('related_party'),
-                            ...(f.agencyRelatedParty &&
-                            !opts('related_party').includes(f.agencyRelatedParty)
-                              ? [f.agencyRelatedParty]
-                              : []),
-                          ].map((o) => (
-                            <option key={o}>{o}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <label>
-                        Agency appointed for
-                        <select
-                          value={f.agencyAppointedFor}
-                          onChange={(e) => set('agencyAppointedFor', e.target.value)}
-                        >
-                          <option value="">Select…</option>
-                          {[
-                            ...opts('appointed_for'),
-                            ...(f.agencyAppointedFor &&
-                            !opts('appointed_for').includes(f.agencyAppointedFor)
-                              ? [f.agencyAppointedFor]
-                              : []),
-                          ].map((o) => (
-                            <option key={o}>{o}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <div
-                        className="pick"
-                        role="radiogroup"
-                        aria-label="Is it an additional / replacement agency?"
-                      >
-                        <span className="pick__label">
-                          Is it an additional / replacement agency?
-                        </span>
-                        <div className="pick__opts">
-                          {(['yes', 'no'] as const).map((v) => (
-                            <label
-                              key={v}
-                              className={`pick__opt${f.agencyAdditional === v ? ' is-on' : ''}`}
-                            >
+                          <div className="qrow__opts">
+                            <label className="radio">
                               <input
                                 type="radio"
-                                name="agencyAdditional"
-                                checked={f.agencyAdditional === v}
-                                onChange={() => set('agencyAdditional', v)}
+                                name="agreementMode"
+                                required
+                                checked={f.agreementMode === 'digital'}
+                                onChange={() => set('agreementMode', 'digital')}
                               />
-                              {v === 'yes' ? 'Yes' : 'No'}
+                              Digitally (e-sign)
                             </label>
-                          ))}
+                            <label className="radio">
+                              <input
+                                type="radio"
+                                name="agreementMode"
+                                required
+                                checked={f.agreementMode === 'manual'}
+                                onChange={() => set('agreementMode', 'manual')}
+                              />
+                              Manually (physical signature)
+                            </label>
+                          </div>
                         </div>
-                      </div>
-                      <label>
-                        Any other business handled by the agency (details)
-                        <input
-                          maxLength={1000}
-                          value={f.agencyOtherBusiness}
-                          onChange={(e) => set('agencyOtherBusiness', e.target.value)}
-                        />
-                      </label>
-                      <label>
-                        Plan / targets given to the agency
-                        <input
-                          maxLength={1000}
-                          value={f.agencyTargets}
-                          onChange={(e) => set('agencyTargets', e.target.value)}
-                        />
-                      </label>
-                      <label>
-                        Location(s) to be handled
-                        <input
-                          maxLength={1000}
-                          value={f.agencyLocations}
-                          onChange={(e) => set('agencyLocations', e.target.value)}
-                        />
-                      </label>
-                      <label className="span2">
-                        Comment: the reason for appointing the agency
-                        <input
-                          maxLength={1000}
-                          value={f.agencyReason}
-                          onChange={(e) => set('agencyReason', e.target.value)}
-                        />
-                      </label>
+                      )}
                     </div>
                   </section>
-                )}
 
-                {agencyAsked && (
-                  <section className="card">
-                    <SectionTitle icon="comment">{AGENCY_REFERENCES_TITLE}</SectionTitle>
-                    <GridToolbar
-                      noun="reference"
-                      count={f.agencyReferences.length}
-                      min={AGENCY_REFERENCES_MIN}
-                      max={AGENCY_REFERENCES_MAX}
-                      pick={agencyRefPick}
-                      onAdd={addAgencyRef}
-                      onRemove={removeAgencyRefs}
-                    >
-                      {f.agencyReferences.length} added · minimum {AGENCY_REFERENCES_MIN}
-                    </GridToolbar>
-                    <div className="partners__scroll">
-                      <table className="partners__tbl partners__tbl--refs">
-                        <thead>
-                          <tr>
-                            <PickAllCell pick={agencyRefPick} noun="reference" />
-                            {AGENCY_REFERENCE_FIELDS.map((k) => (
-                              <th key={k}>
-                                {AGENCY_REFERENCE_LABELS[k]}
+                  {agencyAsked && (
+                    <section className="card">
+                      <SectionTitle icon="briefcase">Agency details</SectionTitle>
+                      <div className="grid2 grid2--even">
+                        <MultiSelect
+                          label="Loan product"
+                          options={opts('loan_product')}
+                          value={f.agencyLoanProducts}
+                          onChange={(v) => setList('agencyLoanProducts', v)}
+                        />
+                        <MultiSelect
+                          label="Bucket(s)"
+                          options={opts('bucket')}
+                          value={f.agencyBuckets}
+                          onChange={(v) => setList('agencyBuckets', v)}
+                        />
+                        <MultiSelect
+                          label="Products"
+                          options={opts('agency_product')}
+                          value={f.agencyProducts}
+                          onChange={(v) => setList('agencyProducts', v)}
+                        />
+                        <label>
+                          <span>
+                            Is the agency related to Hero FinCorp or any group company of Hero?
+                            <span className="req-star" aria-hidden="true">
+                              {' '}
+                              *
+                            </span>
+                          </span>
+                          <select
+                            required
+                            value={f.agencyRelatedParty}
+                            onChange={(e) => set('agencyRelatedParty', e.target.value)}
+                          >
+                            <option value="">Select…</option>
+                            {[
+                              ...opts('related_party'),
+                              ...(f.agencyRelatedParty &&
+                              !opts('related_party').includes(f.agencyRelatedParty)
+                                ? [f.agencyRelatedParty]
+                                : []),
+                            ].map((o) => (
+                              <option key={o}>{o}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          Agency appointed for
+                          <select
+                            value={f.agencyAppointedFor}
+                            onChange={(e) => set('agencyAppointedFor', e.target.value)}
+                          >
+                            <option value="">Select…</option>
+                            {[
+                              ...opts('appointed_for'),
+                              ...(f.agencyAppointedFor &&
+                              !opts('appointed_for').includes(f.agencyAppointedFor)
+                                ? [f.agencyAppointedFor]
+                                : []),
+                            ].map((o) => (
+                              <option key={o}>{o}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <div
+                          className="pick"
+                          role="radiogroup"
+                          aria-label="Is it an additional / replacement agency?"
+                        >
+                          <span className="pick__label">
+                            Is it an additional / replacement agency?
+                          </span>
+                          <div className="pick__opts">
+                            {(['yes', 'no'] as const).map((v) => (
+                              <label
+                                key={v}
+                                className={`pick__opt${f.agencyAdditional === v ? ' is-on' : ''}`}
+                              >
+                                <input
+                                  type="radio"
+                                  name="agencyAdditional"
+                                  checked={f.agencyAdditional === v}
+                                  onChange={() => set('agencyAdditional', v)}
+                                />
+                                {v === 'yes' ? 'Yes' : 'No'}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                        <label>
+                          Any other business handled by the agency (details)
+                          <input
+                            maxLength={1000}
+                            value={f.agencyOtherBusiness}
+                            onChange={(e) => set('agencyOtherBusiness', e.target.value)}
+                          />
+                        </label>
+                        <label>
+                          Plan / targets given to the agency
+                          <input
+                            maxLength={1000}
+                            value={f.agencyTargets}
+                            onChange={(e) => set('agencyTargets', e.target.value)}
+                          />
+                        </label>
+                        <label>
+                          Location(s) to be handled
+                          <input
+                            maxLength={1000}
+                            value={f.agencyLocations}
+                            onChange={(e) => set('agencyLocations', e.target.value)}
+                          />
+                        </label>
+                        <label className="span2">
+                          Comment: the reason for appointing the agency
+                          <input
+                            maxLength={1000}
+                            value={f.agencyReason}
+                            onChange={(e) => set('agencyReason', e.target.value)}
+                          />
+                        </label>
+                      </div>
+                    </section>
+                  )}
+
+                  {agencyAsked && (
+                    <section className="card">
+                      <SectionTitle icon="comment">{AGENCY_REFERENCES_TITLE}</SectionTitle>
+                      <GridToolbar
+                        noun="reference"
+                        count={f.agencyReferences.length}
+                        min={AGENCY_REFERENCES_MIN}
+                        max={AGENCY_REFERENCES_MAX}
+                        pick={agencyRefPick}
+                        onAdd={addAgencyRef}
+                        onRemove={removeAgencyRefs}
+                      >
+                        {f.agencyReferences.length} added · minimum {AGENCY_REFERENCES_MIN}
+                      </GridToolbar>
+                      <div className="partners__scroll">
+                        <table className="partners__tbl partners__tbl--refs">
+                          <thead>
+                            <tr>
+                              <PickAllCell pick={agencyRefPick} noun="reference" />
+                              {AGENCY_REFERENCE_FIELDS.map((k) => (
+                                <th key={k}>
+                                  {AGENCY_REFERENCE_LABELS[k]}
+                                  <span className="req-star" aria-hidden="true">
+                                    *
+                                  </span>
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {f.agencyReferences.map((r, i) => (
+                              <tr
+                                key={i}
+                                className={agencyRefPick.has(i) ? 'is-picked' : undefined}
+                              >
+                                <PickCell pick={agencyRefPick} i={i} noun="reference" />
+                                {AGENCY_REFERENCE_FIELDS.map((k) => (
+                                  <td key={k}>
+                                    {k === 'feedback' ? (
+                                      <textarea
+                                        required
+                                        rows={2}
+                                        aria-label={`Reference given by agency ${i + 1}: ${AGENCY_REFERENCE_LABELS[k]}`}
+                                        value={r[k]}
+                                        maxLength={AGENCY_REFERENCE_MAX[k]}
+                                        onChange={(e) => setAgencyRef(i, { [k]: e.target.value })}
+                                      />
+                                    ) : (
+                                      <input
+                                        required
+                                        aria-label={`Reference given by agency ${i + 1}: ${AGENCY_REFERENCE_LABELS[k]}`}
+                                        value={r[k]}
+                                        maxLength={AGENCY_REFERENCE_MAX[k]}
+                                        onChange={(e) => setAgencyRef(i, { [k]: e.target.value })}
+                                      />
+                                    )}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  )}
+
+                  {agencyAsked && (
+                    <section className="card">
+                      <SectionTitle icon="layers">Infrastructure of agency</SectionTitle>
+                      {AGENCY_INFRA_GROUPS.map((g) => (
+                        <fieldset key={g.label} className="infra-grp">
+                          <legend>{g.label}</legend>
+                          <div className="infra-grp__fields">
+                            {g.fields.map((k) => (
+                              <label key={k}>
+                                {g.fields.length > 1 ? (
+                                  AGENCY_INFRA_LABELS[k]
+                                ) : (
+                                  <span className="sr-only">{AGENCY_INFRA_LABELS[k]}</span>
+                                )}
+                                <input
+                                  type="number"
+                                  inputMode="numeric"
+                                  min={0}
+                                  max={100000}
+                                  step={1}
+                                  value={f[k]}
+                                  onChange={(e) => set(k, e.target.value.replace(/[^0-9]/g, ''))}
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                      ))}
+                      <label className="infra-grp infra-grp--wide">
+                        {AGENCY_INVEST_LABEL}
+                        <input
+                          maxLength={1000}
+                          value={f.agencyCanInvest}
+                          onChange={(e) => set('agencyCanInvest', e.target.value)}
+                        />
+                      </label>
+                    </section>
+                  )}
+
+                  {agencyAsked && (
+                    <section className="card">
+                      <SectionTitle icon="search">DCA analysis</SectionTitle>
+                      <div className="grid2 grid2--even">
+                        {AGENCY_DCA_FIELDS.map((k) =>
+                          k === 'agencyDcaOrgProcess' ? (
+                            <label key={k} className="span2">
+                              {AGENCY_DCA_LABELS[k]}
+                              <textarea
+                                rows={3}
+                                maxLength={1000}
+                                value={f[k]}
+                                onChange={(e) => set(k, e.target.value)}
+                              />
+                            </label>
+                          ) : (
+                            <label
+                              key={k}
+                              className={k === 'agencyDcaPermanentAddress' ? 'span2' : undefined}
+                            >
+                              {AGENCY_DCA_LABELS[k]}
+                              <input
+                                maxLength={1000}
+                                value={f[k]}
+                                onChange={(e) => set(k, e.target.value)}
+                              />
+                            </label>
+                          ),
+                        )}
+                      </div>
+                    </section>
+                  )}
+
+                  {agencyAsked && (
+                    <section className="card">
+                      <SectionTitle icon="chart">{AGENCY_PERF_TITLE}</SectionTitle>
+                      <div className="scroll-area">
+                        <table className="perf-grid">
+                          <thead>
+                            <tr>
+                              <th scope="col">
+                                <span className="sr-only">Indicator</span>
+                              </th>
+                              {AGENCY_PERF_BUCKETS.map((b) => (
+                                <th key={b.key} scope="col">
+                                  {b.label}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {AGENCY_PERF_ROWS.map((r) => (
+                              <tr key={r.key}>
+                                <th scope="row">{r.label}</th>
+                                {AGENCY_PERF_BUCKETS.map((b) => {
+                                  const k = agencyPerfField(r, b);
+                                  return (
+                                    <td key={k}>
+                                      <span className="perf-grid__cell">
+                                        <input
+                                          type="number"
+                                          inputMode="numeric"
+                                          min={0}
+                                          max={100}
+                                          step={1}
+                                          aria-label={`${r.label}, ${b.label} (%)`}
+                                          value={f[k]}
+                                          onChange={(e) =>
+                                            set(k, e.target.value.replace(/[^0-9]/g, ''))
+                                          }
+                                        />
+                                        <span aria-hidden="true">%</span>
+                                      </span>
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Only when the constitution asks for people (or none is chosen yet). */}
+                  {(!f.constitution || mgmtRole) && (
+                    <section className="card">
+                      <SectionTitle icon="flow">Management structure</SectionTitle>
+                      {mgmtRole && (
+                        <>
+                          <h3>{MANAGEMENT[mgmtRole].noun} details</h3>
+                          <ManagementPeople
+                            role={mgmtRole}
+                            rows={f.partners}
+                            onChange={setPartner}
+                            onAdd={addPartner}
+                            onRemove={removePartner}
+                            photo={
+                              photoDocType && (
+                                <label className="span2">
+                                  Photograph of the {MANAGEMENT[mgmtRole].noun} (JPG or PNG)
+                                  <input
+                                    type="file"
+                                    accept="image/jpeg,image/png"
+                                    disabled={photo.busy}
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) void uploadPhoto(file);
+                                      e.target.value = '';
+                                    }}
+                                  />
+                                  {photo.busy ? (
+                                    <span className="muted">Uploading and scanning…</span>
+                                  ) : photo.name ? (
+                                    <span className="muted">Uploaded: {photo.name}</span>
+                                  ) : null}
+                                  {photo.error ? (
+                                    <span className="field-err">{photo.error}</span>
+                                  ) : null}
+                                </label>
+                              )
+                            }
+                          />
+                        </>
+                      )}
+                    </section>
+                  )}
+
+                  {!agencyAsked && (
+                    <section className="card">
+                      <SectionTitle icon="userplus">{referencesTitle(f.categoryKey)}</SectionTitle>
+                      <GridToolbar
+                        noun="reference"
+                        count={f.references.length}
+                        min={MIN_REFERENCES}
+                        max={10}
+                        pick={refPick}
+                        onAdd={addReference}
+                        onRemove={removeReferences}
+                      >
+                        {f.references.length} added · minimum {MIN_REFERENCES}
+                      </GridToolbar>
+                      <div className="partners__scroll">
+                        <table className="partners__tbl partners__tbl--refs">
+                          <thead>
+                            <tr>
+                              <PickAllCell pick={refPick} noun="reference" />
+                              <th>
+                                Contact name
                                 <span className="req-star" aria-hidden="true">
                                   *
                                 </span>
                               </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {f.agencyReferences.map((r, i) => (
-                            <tr key={i} className={agencyRefPick.has(i) ? 'is-picked' : undefined}>
-                              <PickCell pick={agencyRefPick} i={i} noun="reference" />
-                              {AGENCY_REFERENCE_FIELDS.map((k) => (
-                                <td key={k}>
-                                  {k === 'feedback' ? (
-                                    <textarea
-                                      required
-                                      rows={2}
-                                      aria-label={`Reference given by agency ${i + 1}: ${AGENCY_REFERENCE_LABELS[k]}`}
-                                      value={r[k]}
-                                      maxLength={AGENCY_REFERENCE_MAX[k]}
-                                      onChange={(e) => setAgencyRef(i, { [k]: e.target.value })}
-                                    />
-                                  ) : (
-                                    <input
-                                      required
-                                      aria-label={`Reference given by agency ${i + 1}: ${AGENCY_REFERENCE_LABELS[k]}`}
-                                      value={r[k]}
-                                      maxLength={AGENCY_REFERENCE_MAX[k]}
-                                      onChange={(e) => setAgencyRef(i, { [k]: e.target.value })}
-                                    />
-                                  )}
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </section>
-                )}
-
-                {agencyAsked && (
-                  <section className="card">
-                    <SectionTitle icon="layers">Infrastructure of agency</SectionTitle>
-                    {AGENCY_INFRA_GROUPS.map((g) => (
-                      <fieldset key={g.label} className="infra-grp">
-                        <legend>{g.label}</legend>
-                        <div className="infra-grp__fields">
-                          {g.fields.map((k) => (
-                            <label key={k}>
-                              {g.fields.length > 1 ? (
-                                AGENCY_INFRA_LABELS[k]
-                              ) : (
-                                <span className="sr-only">{AGENCY_INFRA_LABELS[k]}</span>
-                              )}
-                              <input
-                                type="number"
-                                inputMode="numeric"
-                                min={0}
-                                max={100000}
-                                step={1}
-                                value={f[k]}
-                                onChange={(e) => set(k, e.target.value.replace(/[^0-9]/g, ''))}
-                              />
-                            </label>
-                          ))}
-                        </div>
-                      </fieldset>
-                    ))}
-                    <label className="infra-grp infra-grp--wide">
-                      {AGENCY_INVEST_LABEL}
-                      <input
-                        maxLength={1000}
-                        value={f.agencyCanInvest}
-                        onChange={(e) => set('agencyCanInvest', e.target.value)}
-                      />
-                    </label>
-                  </section>
-                )}
-
-                {agencyAsked && (
-                  <section className="card">
-                    <SectionTitle icon="search">DCA analysis</SectionTitle>
-                    <div className="grid2 grid2--even">
-                      {AGENCY_DCA_FIELDS.map((k) =>
-                        k === 'agencyDcaOrgProcess' ? (
-                          <label key={k} className="span2">
-                            {AGENCY_DCA_LABELS[k]}
-                            <textarea
-                              rows={3}
-                              maxLength={1000}
-                              value={f[k]}
-                              onChange={(e) => set(k, e.target.value)}
-                            />
-                          </label>
-                        ) : (
-                          <label
-                            key={k}
-                            className={k === 'agencyDcaPermanentAddress' ? 'span2' : undefined}
-                          >
-                            {AGENCY_DCA_LABELS[k]}
-                            <input
-                              maxLength={1000}
-                              value={f[k]}
-                              onChange={(e) => set(k, e.target.value)}
-                            />
-                          </label>
-                        ),
-                      )}
-                    </div>
-                  </section>
-                )}
-
-                {agencyAsked && (
-                  <section className="card">
-                    <SectionTitle icon="chart">{AGENCY_PERF_TITLE}</SectionTitle>
-                    <div className="scroll-area">
-                      <table className="perf-grid">
-                        <thead>
-                          <tr>
-                            <th scope="col">
-                              <span className="sr-only">Indicator</span>
-                            </th>
-                            {AGENCY_PERF_BUCKETS.map((b) => (
-                              <th key={b.key} scope="col">
-                                {b.label}
+                              <th>
+                                Legal name of the business
+                                <span className="req-star" aria-hidden="true">
+                                  *
+                                </span>
                               </th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {AGENCY_PERF_ROWS.map((r) => (
-                            <tr key={r.key}>
-                              <th scope="row">{r.label}</th>
-                              {AGENCY_PERF_BUCKETS.map((b) => {
-                                const k = agencyPerfField(r, b);
-                                return (
-                                  <td key={k}>
-                                    <span className="perf-grid__cell">
-                                      <input
-                                        type="number"
-                                        inputMode="numeric"
-                                        min={0}
-                                        max={100}
-                                        step={1}
-                                        aria-label={`${r.label}, ${b.label} (%)`}
-                                        value={f[k]}
-                                        onChange={(e) =>
-                                          set(k, e.target.value.replace(/[^0-9]/g, ''))
-                                        }
-                                      />
-                                      <span aria-hidden="true">%</span>
-                                    </span>
-                                  </td>
-                                );
-                              })}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </section>
-                )}
-
-                <div className="req__actions">
-                  <button className="btn btn--ghost" type="button" onClick={() => goTo(1)}>
-                    Back
-                  </button>
-                  <button className="btn" type="button" onClick={() => goTo(3)}>
-                    Next
-                  </button>
-                  {draftControls}
-                </div>
-              </>
-            )}
-          </fieldset>
-        </div>
-
-        <div data-step="3" hidden={step !== 3 && step !== REVIEW_STEP}>
-          {step === REVIEW_STEP && (
-            <ReviewBar
-              title="Management & references"
-              onEdit={viewMode ? undefined : () => goTo(3)}
-            />
-          )}
-          <fieldset className="formstep" disabled={step === REVIEW_STEP}>
-            {unlocked && (
-              <>
-                {/* Only when the constitution asks for people (or none is chosen yet). */}
-                {(!f.constitution || mgmtRole) && (
-                  <section className="card">
-                    <SectionTitle icon="flow">Management structure</SectionTitle>
-                    {mgmtRole && (
-                      <>
-                        <h3>{MANAGEMENT[mgmtRole].noun} details</h3>
-                        <ManagementPeople
-                          role={mgmtRole}
-                          rows={f.partners}
-                          onChange={setPartner}
-                          onAdd={addPartner}
-                          onRemove={removePartner}
-                          photo={
-                            photoDocType && (
-                              <label className="span2">
-                                Photograph of the {MANAGEMENT[mgmtRole].noun} (JPG or PNG)
-                                <input
-                                  type="file"
-                                  accept="image/jpeg,image/png"
-                                  disabled={photo.busy}
-                                  onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    if (file) void uploadPhoto(file);
-                                    e.target.value = '';
-                                  }}
-                                />
-                                {photo.busy ? (
-                                  <span className="muted">Uploading and scanning…</span>
-                                ) : photo.name ? (
-                                  <span className="muted">Uploaded: {photo.name}</span>
-                                ) : null}
-                                {photo.error ? (
-                                  <span className="field-err">{photo.error}</span>
-                                ) : null}
-                              </label>
-                            )
-                          }
-                        />
-                      </>
-                    )}
-                  </section>
-                )}
-
-                <section className="card">
-                  <SectionTitle icon="userplus">{referencesTitle(f.categoryKey)}</SectionTitle>
-                  <GridToolbar
-                    noun="reference"
-                    count={f.references.length}
-                    min={MIN_REFERENCES}
-                    max={10}
-                    pick={refPick}
-                    onAdd={addReference}
-                    onRemove={removeReferences}
-                  >
-                    {f.references.length} added · minimum {MIN_REFERENCES}
-                  </GridToolbar>
-                  <div className="partners__scroll">
-                    <table className="partners__tbl partners__tbl--refs">
-                      <thead>
-                        <tr>
-                          <PickAllCell pick={refPick} noun="reference" />
-                          <th>
-                            Contact name
-                            <span className="req-star" aria-hidden="true">
-                              *
-                            </span>
-                          </th>
-                          <th>
-                            Legal name of the business
-                            <span className="req-star" aria-hidden="true">
-                              *
-                            </span>
-                          </th>
-                          <th>
-                            Contact number
-                            <span className="req-star" aria-hidden="true">
-                              *
-                            </span>
-                          </th>
-                          <th>Email ID</th>
-                          <th>Registered address</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {f.references.map((r, i) => (
-                          <tr key={i} className={refPick.has(i) ? 'is-picked' : undefined}>
-                            <PickCell pick={refPick} i={i} noun="reference" />
-                            <td>
-                              <input
-                                aria-label={`Reference ${i + 1} contact name`}
-                                value={r.contactName}
-                                maxLength={200}
-                                required
-                                onChange={(e) => setReference(i, { contactName: e.target.value })}
-                              />
-                            </td>
-                            <td>
-                              <input
-                                required
-                                aria-label={`Reference ${i + 1} legal name of the business`}
-                                value={r.businessName}
-                                maxLength={200}
-                                onChange={(e) => setReference(i, { businessName: e.target.value })}
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="tel"
-                                aria-label={`Reference ${i + 1} contact number`}
-                                value={r.contactNumber}
-                                maxLength={20}
-                                pattern="[0-9+\-\s()]{7,20}"
-                                title="Enter a valid contact number, with the country code for a foreign number"
-                                placeholder={isForeign ? '+44 20 7946 0958' : undefined}
-                                required
-                                onChange={(e) =>
-                                  setReference(i, {
-                                    contactNumber: e.target.value.replace(/[^0-9+\-\s()]/g, ''),
-                                  })
-                                }
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="email"
-                                aria-label={`Reference ${i + 1} email ID`}
-                                value={r.email}
-                                maxLength={200}
-                                onChange={(e) => setReference(i, { email: e.target.value })}
-                              />
-                            </td>
-                            <td>
-                              <textarea
-                                aria-label={`Reference ${i + 1} registered address`}
-                                value={r.registeredAddress}
-                                rows={2}
-                                maxLength={500}
-                                onChange={(e) =>
-                                  setReference(i, { registeredAddress: e.target.value })
-                                }
-                              />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-                {/* RC limits are only asked for a used-car-loan dealer (Vendor Dealer UCL). */}
-                {categoryHasRcLimits(f.categoryKey) && (
-                  <section className="card">
-                    <SectionTitle icon="scales">RC limit</SectionTitle>
-                    <GridToolbar
-                      noun="RC limit"
-                      count={f.rcLimits.length}
-                      max={20}
-                      pick={rcPick}
-                      onAdd={addRcLimit}
-                      onRemove={removeRcLimits}
-                    >
-                      {f.rcLimits.length > 0 && (
-                        <>
-                          Total RC limit: {'\u20B9'}
-                          {f.rcLimits
-                            .reduce((n, r) => n + (Number(r.rcLimit) || 0), 0)
-                            .toLocaleString('en-IN')}
-                        </>
-                      )}
-                    </GridToolbar>
-                    {f.rcLimits.length > 0 && (
-                      <div className="partners__scroll">
-                        <table className="partners__tbl partners__tbl--rc">
-                          <thead>
-                            <tr>
-                              <PickAllCell pick={rcPick} noun="RC limit" />
-                              <th>Name of the financer</th>
-                              <th>RC limit (INR)</th>
-                              <th>Number of vehicles</th>
-                              <th>Sanction loan limit amount</th>
-                              <th>Credit limit amount (figures)</th>
-                              <th>Credit limit amount (words)</th>
-                              <th>Remarks</th>
+                              <th>
+                                Contact number
+                                <span className="req-star" aria-hidden="true">
+                                  *
+                                </span>
+                              </th>
+                              <th>Email ID</th>
+                              <th>Registered address</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {f.rcLimits.map((r, i) => {
-                              const d = rcLimitsFromVehicles(
-                                r.numberOfVehicles === '' ? null : Number(r.numberOfVehicles),
-                              );
-                              const inr = (n: number | null) =>
-                                n == null ? '\u2014' : `\u20B9 ${n.toLocaleString('en-IN')}`;
-                              return (
-                                <tr key={i} className={rcPick.has(i) ? 'is-picked' : undefined}>
-                                  <PickCell pick={rcPick} i={i} noun="RC limit" />
-                                  <td>
-                                    <input
-                                      aria-label={`RC limit ${i + 1} name of the financer`}
-                                      value={r.financerName}
-                                      maxLength={200}
-                                      required
-                                      onChange={(e) =>
-                                        setRcLimit(i, { financerName: e.target.value })
-                                      }
-                                    />
-                                  </td>
-                                  <td>
-                                    <input
-                                      inputMode="decimal"
-                                      aria-label={`RC limit ${i + 1} amount in rupees`}
-                                      value={r.rcLimit}
-                                      maxLength={16}
-                                      pattern="[0-9]{1,13}(\.[0-9]{1,2})?"
-                                      title="Amount in rupees, up to two decimal places"
-                                      required
-                                      onChange={(e) =>
-                                        setRcLimit(i, {
-                                          rcLimit: e.target.value.replace(/[^0-9.]/g, ''),
-                                        })
-                                      }
-                                    />
-                                  </td>
-                                  <td>
-                                    <input
-                                      inputMode="numeric"
-                                      aria-label={`RC limit ${i + 1} number of vehicles`}
-                                      value={r.numberOfVehicles}
-                                      maxLength={6}
-                                      pattern="[1-9][0-9]{0,5}"
-                                      title="Whole number of vehicles, 1 or more"
-                                      required
-                                      onChange={(e) =>
-                                        setRcLimit(i, {
-                                          numberOfVehicles: e.target.value.replace(/\D/g, ''),
-                                        })
-                                      }
-                                    />
-                                  </td>
-                                  <td className="partners__calc" aria-live="polite">
-                                    {inr(d.sanctionLoanLimit)}
-                                  </td>
-                                  <td className="partners__calc" aria-live="polite">
-                                    {inr(d.creditLimitFigures)}
-                                  </td>
-                                  <td className="partners__words" aria-live="polite">
-                                    {d.creditLimitWords ?? '\u2014'}
-                                  </td>
-                                  <td>
-                                    <textarea
-                                      aria-label={`RC limit ${i + 1} remarks`}
-                                      value={r.remarks}
-                                      rows={2}
-                                      maxLength={500}
-                                      onChange={(e) => setRcLimit(i, { remarks: e.target.value })}
-                                    />
-                                  </td>
-                                </tr>
-                              );
-                            })}
+                            {f.references.map((r, i) => (
+                              <tr key={i} className={refPick.has(i) ? 'is-picked' : undefined}>
+                                <PickCell pick={refPick} i={i} noun="reference" />
+                                <td>
+                                  <input
+                                    aria-label={`Reference ${i + 1} contact name`}
+                                    value={r.contactName}
+                                    maxLength={200}
+                                    required
+                                    onChange={(e) =>
+                                      setReference(i, { contactName: e.target.value })
+                                    }
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    required
+                                    aria-label={`Reference ${i + 1} legal name of the business`}
+                                    value={r.businessName}
+                                    maxLength={200}
+                                    onChange={(e) =>
+                                      setReference(i, { businessName: e.target.value })
+                                    }
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    type="tel"
+                                    aria-label={`Reference ${i + 1} contact number`}
+                                    value={r.contactNumber}
+                                    maxLength={20}
+                                    pattern="[0-9+\-\s()]{7,20}"
+                                    title="Enter a valid contact number, with the country code for a foreign number"
+                                    placeholder={isForeign ? '+44 20 7946 0958' : undefined}
+                                    required
+                                    onChange={(e) =>
+                                      setReference(i, {
+                                        contactNumber: e.target.value.replace(/[^0-9+\-\s()]/g, ''),
+                                      })
+                                    }
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    type="email"
+                                    aria-label={`Reference ${i + 1} email ID`}
+                                    value={r.email}
+                                    maxLength={200}
+                                    onChange={(e) => setReference(i, { email: e.target.value })}
+                                  />
+                                </td>
+                                <td>
+                                  <textarea
+                                    aria-label={`Reference ${i + 1} registered address`}
+                                    value={r.registeredAddress}
+                                    rows={2}
+                                    maxLength={500}
+                                    onChange={(e) =>
+                                      setReference(i, { registeredAddress: e.target.value })
+                                    }
+                                  />
+                                </td>
+                              </tr>
+                            ))}
                           </tbody>
                         </table>
                       </div>
-                    )}
-                    {f.rcLimits.length === 0 && <p className="muted">No RC limits added yet.</p>}
-                  </section>
-                )}
+                    </section>
+                  )}
+                  {/* RC limits are only asked for a used-car-loan dealer (Vendor Dealer UCL). */}
+                  {categoryHasRcLimits(f.categoryKey) && (
+                    <section className="card">
+                      <SectionTitle icon="scales">RC limit</SectionTitle>
+                      <GridToolbar
+                        noun="RC limit"
+                        count={f.rcLimits.length}
+                        max={20}
+                        pick={rcPick}
+                        onAdd={addRcLimit}
+                        onRemove={removeRcLimits}
+                      >
+                        {f.rcLimits.length > 0 && (
+                          <>
+                            Total RC limit: {'\u20B9'}
+                            {f.rcLimits
+                              .reduce((n, r) => n + (Number(r.rcLimit) || 0), 0)
+                              .toLocaleString('en-IN')}
+                          </>
+                        )}
+                      </GridToolbar>
+                      {f.rcLimits.length > 0 && (
+                        <div className="partners__scroll">
+                          <table className="partners__tbl partners__tbl--rc">
+                            <thead>
+                              <tr>
+                                <PickAllCell pick={rcPick} noun="RC limit" />
+                                <th>Name of the financer</th>
+                                <th>RC limit (INR)</th>
+                                <th>Number of vehicles</th>
+                                <th>Sanction loan limit amount</th>
+                                <th>Credit limit amount (figures)</th>
+                                <th>Credit limit amount (words)</th>
+                                <th>Remarks</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {f.rcLimits.map((r, i) => {
+                                const d = rcLimitsFromVehicles(
+                                  r.numberOfVehicles === '' ? null : Number(r.numberOfVehicles),
+                                );
+                                const inr = (n: number | null) =>
+                                  n == null ? '\u2014' : `\u20B9 ${n.toLocaleString('en-IN')}`;
+                                return (
+                                  <tr key={i} className={rcPick.has(i) ? 'is-picked' : undefined}>
+                                    <PickCell pick={rcPick} i={i} noun="RC limit" />
+                                    <td>
+                                      <input
+                                        aria-label={`RC limit ${i + 1} name of the financer`}
+                                        value={r.financerName}
+                                        maxLength={200}
+                                        required
+                                        onChange={(e) =>
+                                          setRcLimit(i, { financerName: e.target.value })
+                                        }
+                                      />
+                                    </td>
+                                    <td>
+                                      <input
+                                        inputMode="decimal"
+                                        aria-label={`RC limit ${i + 1} amount in rupees`}
+                                        value={r.rcLimit}
+                                        maxLength={16}
+                                        pattern="[0-9]{1,13}(\.[0-9]{1,2})?"
+                                        title="Amount in rupees, up to two decimal places"
+                                        required
+                                        onChange={(e) =>
+                                          setRcLimit(i, {
+                                            rcLimit: e.target.value.replace(/[^0-9.]/g, ''),
+                                          })
+                                        }
+                                      />
+                                    </td>
+                                    <td>
+                                      <input
+                                        inputMode="numeric"
+                                        aria-label={`RC limit ${i + 1} number of vehicles`}
+                                        value={r.numberOfVehicles}
+                                        maxLength={6}
+                                        pattern="[1-9][0-9]{0,5}"
+                                        title="Whole number of vehicles, 1 or more"
+                                        required
+                                        onChange={(e) =>
+                                          setRcLimit(i, {
+                                            numberOfVehicles: e.target.value.replace(/\D/g, ''),
+                                          })
+                                        }
+                                      />
+                                    </td>
+                                    <td className="partners__calc" aria-live="polite">
+                                      {inr(d.sanctionLoanLimit)}
+                                    </td>
+                                    <td className="partners__calc" aria-live="polite">
+                                      {inr(d.creditLimitFigures)}
+                                    </td>
+                                    <td className="partners__words" aria-live="polite">
+                                      {d.creditLimitWords ?? '\u2014'}
+                                    </td>
+                                    <td>
+                                      <textarea
+                                        aria-label={`RC limit ${i + 1} remarks`}
+                                        value={r.remarks}
+                                        rows={2}
+                                        maxLength={500}
+                                        onChange={(e) => setRcLimit(i, { remarks: e.target.value })}
+                                      />
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                      {f.rcLimits.length === 0 && <p className="muted">No RC limits added yet.</p>}
+                    </section>
+                  )}
 
-                <div className="req__actions">
-                  <button className="btn btn--ghost" type="button" onClick={() => goTo(2)}>
-                    Back
-                  </button>
-                  <button className="btn" type="button" onClick={() => goTo(nextStep(3))}>
-                    Next
-                  </button>
-                  {draftControls}
+                  <div className="req__actions">
+                    <button className="btn btn--ghost" type="button" onClick={() => goTo(1)}>
+                      Back
+                    </button>
+                    <button className="btn" type="button" onClick={() => goTo(nextStep(2))}>
+                      Next
+                    </button>
+                    {draftControls}
+                  </div>
+                </>
+              )}
+            </fieldset>
+          </div>
+
+          <div data-step={DIGI_STEP} hidden={step !== DIGI_STEP}>
+            {unlocked && step === DIGI_STEP && (
+              <>
+                <div className="dk-step-head">
+                  <h2>KYC</h2>
                 </div>
-              </>
-            )}
-          </fieldset>
-        </div>
-
-        <div data-step="4" hidden={step !== 4}>
-          {unlocked && step === 4 && (
-            <>
-              <div className="dk-step-head">
-                <h2>KYC</h2>
-              </div>
-              <section className="card">
-                <div className="qlist">
-                  <div className="qrow">
-                    <span className="qrow__label">
-                      Would you like to complete KYC digitally (Digi KYC) or through the manual KYC
-                      process?
-                    </span>
-                    <div className="qrow__opts">
-                      <label className="radio">
-                        <input
-                          type="radio"
-                          name="kycMode"
-                          required
-                          checked={f.kycMode === 'digital'}
-                          onChange={() => set('kycMode', 'digital')}
-                        />
-                        Digi KYC
-                      </label>
-                      <label className="radio">
-                        <input
-                          type="radio"
-                          name="kycMode"
-                          required
-                          checked={f.kycMode === 'manual'}
-                          onChange={() => set('kycMode', 'manual')}
-                        />
-                        Manual KYC
-                      </label>
+                <section className="card">
+                  <div className="qlist">
+                    <div className="qrow">
+                      <span className="qrow__label">
+                        Would you like to complete KYC digitally (Digi KYC) or through the manual
+                        KYC process?
+                      </span>
+                      <div className="qrow__opts">
+                        <label className="radio">
+                          <input
+                            type="radio"
+                            name="kycMode"
+                            required
+                            checked={f.kycMode === 'digital'}
+                            onChange={() => set('kycMode', 'digital')}
+                          />
+                          Digi KYC
+                        </label>
+                        <label className="radio">
+                          <input
+                            type="radio"
+                            name="kycMode"
+                            required
+                            checked={f.kycMode === 'manual'}
+                            onChange={() => set('kycMode', 'manual')}
+                          />
+                          Manual KYC
+                        </label>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </section>
-              {f.kycMode === 'manual' && (
-                <section className="card">
-                  <SectionTitle icon="folder">KYC supporting documents</SectionTitle>
-                  {kycCaseId ? (
-                    <ManualKycDocs
+                </section>
+                {f.kycMode === 'manual' && (
+                  <section className="card">
+                    <SectionTitle icon="folder">KYC supporting documents</SectionTitle>
+                    {kycCaseId ? (
+                      <ManualKycDocs
+                        caseId={kycCaseId}
+                        onCount={setManualKycDocs}
+                        beforeUpload={
+                          kind === 'resubmit'
+                            ? undefined
+                            : async () => {
+                                await flushDraft();
+                              }
+                        }
+                      />
+                    ) : (
+                      <p className="muted">{draftError ?? 'Saving the draft…'}</p>
+                    )}
+                  </section>
+                )}
+                {f.kycMode === 'digital' &&
+                  (kycCaseId ? (
+                    <KycPanel
                       caseId={kycCaseId}
-                      onCount={setManualKycDocs}
-                      beforeUpload={
+                      embedded
+                      onDigiStatus={setDigiStatus}
+                      beforeInitiate={
                         kind === 'resubmit'
                           ? undefined
                           : async () => {
@@ -3649,52 +3728,25 @@ function NewCaseInner() {
                     />
                   ) : (
                     <p className="muted">{draftError ?? 'Saving the draft…'}</p>
-                  )}
-                </section>
-              )}
-              {f.kycMode === 'digital' &&
-                (kycCaseId ? (
-                  <KycPanel
-                    caseId={kycCaseId}
-                    embedded
-                    onDigiStatus={setDigiStatus}
-                    beforeInitiate={
-                      kind === 'resubmit'
-                        ? undefined
-                        : async () => {
-                            await flushDraft();
-                          }
-                    }
-                  />
-                ) : (
-                  <p className="muted">{draftError ?? 'Saving the draft…'}</p>
-                ))}
+                  ))}
 
-              <div className="req__actions">
-                <button className="btn btn--ghost" type="button" onClick={() => goTo(3)}>
-                  Back
-                </button>
-                {/* The review page follows once KYC is done (Digi KYC passed, or documents uploaded). */}
-                {kycDone && (
-                  <button className="btn" type="button" onClick={() => goTo(REVIEW_STEP)}>
-                    Next
+                <div className="req__actions">
+                  <button className="btn btn--ghost" type="button" onClick={() => goTo(2)}>
+                    Back
                   </button>
-                )}
-                {draftControls}
-              </div>
-            </>
-          )}
+                  {/* The review page follows once KYC is done (Digi KYC passed, or documents uploaded). */}
+                  {kycDone && (
+                    <button className="btn" type="button" onClick={() => goTo(REVIEW_STEP)}>
+                      Next
+                    </button>
+                  )}
+                  {draftControls}
+                </div>
+              </>
+            )}
+          </div>
         </div>
         <div data-step={REVIEW_STEP} hidden={step !== REVIEW_STEP}>
-          {viewMode && gate === 'scm' && step === REVIEW_STEP && (
-            <ScmDecision
-              awaiting={!!viewCase?.awaiting}
-              busy={evalBusy}
-              remark={evalRemark}
-              onRemark={setEvalRemark}
-              onDecide={decideGate}
-            />
-          )}
           {viewMode && gate === 'evaluation' && step === REVIEW_STEP && (
             <EvaluationDecision
               awaiting={!!viewCase?.awaiting}
@@ -3776,7 +3828,7 @@ function SubmittedDialog({
           </p>
           <p className="muted">
             {evaluation
-              ? 'It is now with Evaluation Card, then SCM; the other reviews start once both approve.'
+              ? 'It is now with Evaluation Card, then SCM and RCM; the other reviews start once all three approve.'
               : 'It is now with the review teams.'}{' '}
             You can follow its progress on the case page.
           </p>
@@ -3800,12 +3852,15 @@ function ReviewHero({
   sub,
   badges,
   viewFor,
+  actions,
 }: {
   name: string;
   sub: string;
   badges: { label: string; tone: 'ok' | 'warn' | 'info' }[];
+  /** Decision buttons, on the right of the card. */
+  actions?: ReactNode;
   /** Evaluation Card or SCM: the approver reads the request; nothing can be edited. */
-  viewFor?: GateStage;
+  viewFor?: DecisionView;
 }) {
   return (
     <>
@@ -3831,12 +3886,18 @@ function ReviewHero({
             ))}
           </div>
         </div>
+        {actions && (
+          <div className="rv2-hero__actions" aria-label="Decision">
+            {actions}
+          </div>
+        )}
       </div>
       <p className="rv2-note">
-        {viewFor === 'scm' ? (
+        {viewFor && viewFor !== 'evaluation' ? (
           <>
-            Below is the request exactly as the proposer submitted it, read-only. Evaluation Card
-            has approved it. Approve or reject it at the end of the page, with a remark.
+            {viewFor === 'ncm' ? 'EY DD' : viewFor === 'rcm' ? 'SCM' : 'Evaluation Card'} has
+            approved this request. Give a remark, then approve it or send it back to the proposer.
+            Open the case details if you want to read the full request.
           </>
         ) : viewFor ? (
           <>
@@ -3854,33 +3915,35 @@ function ReviewHero({
   );
 }
 
-/** SCM's decision under the read-only request: approve or reject, always with a remark. */
+/** SCM's or RCM's decision: a remark, then approve or send back. The request opens on demand. */
 function ScmDecision({
+  gate,
   awaiting,
   busy,
   remark,
   onRemark,
   onDecide,
 }: {
+  gate: DecisionView;
   awaiting: boolean;
-  busy: boolean;
+  busy: 'approve' | 'sendback' | null;
   remark: string;
   onRemark: (v: string) => void;
-  onDecide: (d: 'approve' | 'reject') => void;
+  onDecide: (d: 'approve' | 'sendback') => void;
 }) {
-  // Rejecting closes the case, so it asks once more.
-  const [confirming, setConfirming] = useState(false);
+  const title =
+    gate === 'ncm' ? 'NCM Approval' : gate === 'rcm' ? 'RCM Approval' : 'SCM Approval and Feedback';
   if (!awaiting) {
     return (
       <p className="note" role="status">
-        This request is not awaiting SCM, so there is nothing to decide.
+        This request is not awaiting {gate.toUpperCase()}, so there is nothing to decide.
       </p>
     );
   }
   const ready = !!remark.trim();
   return (
-    <section className="card evd" aria-label="SCM Approval and Feedback">
-      <SectionTitle icon="comment">SCM Approval and Feedback</SectionTitle>
+    <section className="card evd" aria-label={title}>
+      <SectionTitle icon="comment">{title}</SectionTitle>
       <label>
         <span>
           Remark / feedback
@@ -3891,59 +3954,35 @@ function ScmDecision({
         </span>
         <textarea
           required
-          rows={3}
+          rows={4}
           maxLength={2000}
           value={remark}
-          readOnly={busy}
+          readOnly={!!busy}
           aria-describedby="scm-remark-hint"
           onChange={(e) => onRemark(e.target.value)}
         />
       </label>
       <p id="scm-remark-hint" className="field-cap">
-        Required to approve or reject. The proposer and the other reviewers can read it.
+        Required to approve or send back. The proposer and the other reviewers can read it.
       </p>
-      {confirming ? (
-        <div className="req__actions">
-          <span className="field-err" role="alert">
-            Rejecting closes this case. Reject it?
-          </span>
-          <button
-            type="button"
-            className="btn btn--ghost"
-            disabled={busy}
-            onClick={() => setConfirming(false)}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn--danger"
-            disabled={busy || !ready}
-            onClick={() => onDecide('reject')}
-          >
-            {busy ? 'Rejecting…' : 'Yes, reject'}
-          </button>
-        </div>
-      ) : (
-        <div className="req__actions">
-          <button
-            type="button"
-            className="btn"
-            disabled={busy || !ready}
-            onClick={() => onDecide('approve')}
-          >
-            {busy ? 'Approving…' : 'Approve'}
-          </button>
-          <button
-            type="button"
-            className="btn btn--ghost"
-            disabled={busy || !ready}
-            onClick={() => setConfirming(true)}
-          >
-            Reject
-          </button>
-        </div>
-      )}
+      <div className="req__actions">
+        <button
+          type="button"
+          className="btn"
+          disabled={!!busy || !ready}
+          onClick={() => onDecide('approve')}
+        >
+          {busy === 'approve' ? 'Approving…' : 'Approve'}
+        </button>
+        <button
+          type="button"
+          className="btn btn--ghost"
+          disabled={!!busy || !ready}
+          onClick={() => onDecide('sendback')}
+        >
+          {busy === 'sendback' ? 'Sending back…' : 'Send back'}
+        </button>
+      </div>
     </section>
   );
 }
@@ -3959,7 +3998,7 @@ function EvaluationDecision({
   onDecide,
 }: {
   awaiting: boolean;
-  busy: boolean;
+  busy: 'approve' | 'sendback' | null;
   sendBackOpen: boolean;
   remark: string;
   onRemark: (v: string) => void;
@@ -3999,7 +4038,7 @@ function EvaluationDecision({
             <button
               type="button"
               className="btn btn--ghost"
-              disabled={busy}
+              disabled={!!busy}
               onClick={() => onOpenSendBack(false)}
             >
               Cancel
@@ -4007,22 +4046,27 @@ function EvaluationDecision({
             <button
               type="button"
               className="btn"
-              disabled={busy || !remark.trim()}
+              disabled={!!busy || !remark.trim()}
               onClick={() => onDecide('sendback')}
             >
-              {busy ? 'Sending…' : 'Send back for correction'}
+              {busy === 'sendback' ? 'Sending…' : 'Send back for correction'}
             </button>
           </div>
         </>
       ) : (
         <div className="req__actions">
-          <button type="button" className="btn" disabled={busy} onClick={() => onDecide('approve')}>
-            {busy ? 'Approving…' : 'Approve'}
+          <button
+            type="button"
+            className="btn"
+            disabled={!!busy}
+            onClick={() => onDecide('approve')}
+          >
+            {busy === 'approve' ? 'Approving…' : 'Approve'}
           </button>
           <button
             type="button"
             className="btn btn--ghost"
-            disabled={busy}
+            disabled={!!busy}
             onClick={() => onOpenSendBack(true)}
           >
             Send back for correction

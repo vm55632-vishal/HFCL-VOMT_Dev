@@ -1,11 +1,9 @@
 'use client';
 
-// The case page's frame: the vendor banner, the progress steps, and the side column (what the
-// proposer has to do, the latest activity, and key facts).
+// The case page's frame: the vendor banner and the progress steps.
 
 import type { ReactNode } from 'react';
 import Link from 'next/link';
-import { useBranding } from './BrandingProvider';
 import type { StageRow } from './ParallelReview';
 import { Icon } from './icons';
 
@@ -24,6 +22,9 @@ export function caseDate(iso?: string | null, withTime = true): string {
 const STEP_NAMES: Record<string, string> = {
   evaluation: 'Evaluation Card',
   scm: 'SCM Approval',
+  rcm: 'RCM Approval',
+  ey: 'EY DD',
+  ncm: 'NCM Approval',
   infosec: 'InfoSec',
   fcu: 'FCU',
   legal: 'Legal',
@@ -191,7 +192,7 @@ export function CaseSteps({
   reviewStages: string[];
   /** The steps after the reviews, in order (Operation). */
   sequence: string[];
-  /** A collection agency: the gates it passes before the reviews (Evaluation Card, then SCM). */
+  /** A collection agency: the gates it passes before the reviews (Evaluation Card, SCM, RCM). */
   gates?: string[];
 }) {
   const approved = (s: string) => stages[s]?.status === 'approved';
@@ -264,188 +265,5 @@ export function CaseSteps({
         );
       })}
     </ol>
-  );
-}
-
-/* ------------------------------------------------------------- side column */
-
-export interface CaseTask {
-  text: string;
-  button: string;
-  icon: string;
-  onClick: () => void;
-}
-
-interface TimelineActivity {
-  at: string;
-  action: string;
-  actorName?: string | null;
-}
-
-const EVENT_TEXT: Record<string, string> = {
-  draft_created: 'Draft Started',
-  created: 'Case Created',
-  submitted_for_review: 'Sent for Review',
-  resubmitted: 'Case Resubmitted',
-  draft_agreement_submitted: 'Draft Agreement Sent to Legal',
-  legal_correction: 'Legal Asked for a Correction',
-  reopened: 'Case Reopened',
-  reopen: 'Case Reopened',
-  hold: 'Put on Hold',
-  resume: 'Case Resumed',
-  cancel: 'Case Cancelled',
-  cancelled: 'Case Cancelled',
-  sap_approve: 'Confirmed in SAP',
-  sap_reject: 'Rejected at SAP Confirmation',
-};
-function eventText(action: string): string {
-  if (EVENT_TEXT[action]) return EVENT_TEXT[action];
-  const m = /^(.+)_(approve|reject|sendback)$/.exec(action);
-  if (m) {
-    const verb = { approve: 'Approved', reject: 'Rejected', sendback: 'Sent Back' }[m[2] as string];
-    return /^l\d$/.test(m[1]!) ? `${m[1]!.toUpperCase()} ${verb}` : `${stepName(m[1]!)} ${verb}`;
-  }
-  return action.replace(/_/g, ' ').replace(/\b[a-z]/g, (x) => x.toUpperCase());
-}
-
-const MAX_EVENTS = 5;
-
-export function CaseAside({
-  task,
-  activity,
-  stages,
-  stage,
-  openStages,
-  dueAt,
-  onViewAll,
-}: {
-  task?: CaseTask | null;
-  activity: TimelineActivity[];
-  stages: Record<string, StageRow | null>;
-  stage: string;
-  /** The stages the case is waiting on now. */
-  openStages: string[];
-  dueAt?: string | null;
-  onViewAll: () => void;
-}) {
-  const { brand } = useBranding();
-  const support = brand.supportUrl;
-  const supportHref = support && !/^https?:/i.test(support) ? `mailto:${support}` : support;
-
-  // "Created" and "sent for review" are recorded together on a direct submission: show one.
-  const past = activity
-    .filter(
-      (a) =>
-        a.action !== 'submitted_for_review' ||
-        !activity.some((b) => b.action === 'created' && b.at.slice(0, 16) === a.at.slice(0, 16)),
-    )
-    .map((a) => ({ at: a.at, text: eventText(a.action), by: a.actorName, open: false }));
-  const open = openStages.map((s) => {
-    const row = stages[s];
-    const text =
-      row?.status === 'awaiting_draft'
-        ? row.decision === 'correction'
-          ? 'Awaiting Corrected Draft'
-          : 'Awaiting Draft Agreement'
-        : row?.status === 'sent_back'
-          ? `Awaiting Changes for ${stepName(s)}`
-          : s === 'sap' || s === 'operation' || s === 'evaluation' || s === 'scm' || /^l\d$/.test(s)
-            ? `Awaiting ${stepName(s)}`
-            : `${stepName(s)} Review in Progress`;
-    return { at: row?.enteredAt ?? '', text, by: null, open: true };
-  });
-  const events = [...past.slice(-Math.max(1, MAX_EVENTS - open.length)), ...open];
-
-  return (
-    <aside className="caside" aria-label="Case summary">
-      {task && (
-        <section className="caside__card caside__task">
-          <h2>
-            <Icon name="bolt" size={22} />
-            Action Required
-          </h2>
-          <p>{task.text}</p>
-          <button type="button" className="btn" onClick={task.onClick}>
-            <Icon name={task.icon} size={18} />
-            {task.button}
-          </button>
-        </section>
-      )}
-
-      <section className="caside__card">
-        <div className="caside__head">
-          <h2>
-            <Icon name="clock" size={20} />
-            Activity Timeline
-          </h2>
-          <button type="button" className="caside__all" onClick={onViewAll}>
-            View All <Icon name="arrow" size={14} />
-          </button>
-        </div>
-        {events.length === 0 ? (
-          <p className="muted">Nothing has happened on this case yet.</p>
-        ) : (
-          <ol className="ctl">
-            {events.map((e, i) => (
-              <li key={`${e.text}-${i}`} className={e.open ? 'is-open' : undefined}>
-                <span className="ctl__dot" aria-hidden="true">
-                  <Icon name={e.open ? 'clock' : 'tick'} size={e.open ? 20 : 13} />
-                </span>
-                <strong>{e.text}</strong>
-                {e.at && (
-                  <small>
-                    {e.open && 'Since '}
-                    {caseDate(e.at)}
-                  </small>
-                )}
-                {e.by && <small>by {e.by}</small>}
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
-
-      <section className="caside__card caside__info">
-        <h2>
-          <Icon name="info" size={20} />
-          Quick Info
-        </h2>
-        <dl>
-          <dt>Current Stage</dt>
-          <dd>{stepName(stage)}</dd>
-          {openStages.length > 0 && (
-            <>
-              <dt>Waiting On</dt>
-              <dd>
-                {openStages
-                  .map((s) =>
-                    ['awaiting_draft', 'sent_back'].includes(stages[s]?.status ?? '')
-                      ? 'Proposer'
-                      : stepName(s),
-                  )
-                  .filter((v, i, all) => all.indexOf(v) === i)
-                  .join(', ')}
-              </dd>
-            </>
-          )}
-          {dueAt && (
-            <>
-              <dt>Due By</dt>
-              <dd>{caseDate(dueAt, false)}</dd>
-            </>
-          )}
-          {support && supportHref && (
-            <>
-              <dt>Support</dt>
-              <dd>
-                <a href={supportHref} target="_blank" rel="noopener noreferrer">
-                  {support.replace(/^https?:\/\//, '')}
-                </a>
-              </dd>
-            </>
-          )}
-        </dl>
-      </section>
-    </aside>
   );
 }

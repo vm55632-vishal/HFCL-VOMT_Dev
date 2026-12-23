@@ -589,7 +589,7 @@ function CheckQuestion({
   );
 }
 
-function FileList({
+export function FileList({
   caseId,
   files,
   onRemove,

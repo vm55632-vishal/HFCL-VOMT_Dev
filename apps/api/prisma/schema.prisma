@@ -455,6 +455,9 @@ model Case {
   agreement        CaseAgreement?
   evaluationStage  CaseEvaluation?
   scmStage         CaseScm?
+  rcmStage         CaseRcm?
+  eyStage          CaseEy?
+  ncmStage         CaseNcm?
   responses        CaseVerificationResponse[]
   partners         PartnerDetail[]
   vendorReferences VendorReference[]
@@ -962,7 +965,7 @@ model CaseEvaluation {
 }
 
 /// SCM Approval and Feedback: the second gate of a collection agency case, after Evaluation Card
-/// (sql/0027). Approve opens the parallel reviews; reject closes the case. Remark always required.
+/// (sql/0027). Approve sends the case to RCM; send-back returns it to the proposer. Remark required.
 model CaseScm {
   id           String    @id @db.Char(26)
   caseId       String    @unique @map("case_id") @db.Char(26)
@@ -979,6 +982,64 @@ model CaseScm {
   case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
 
   @@map("case_scm")
+}
+
+/// RCM Approval: the third gate of a collection agency case, after SCM (sql/0030). Approve opens
+/// the parallel reviews; send-back returns it to the proposer. Remark always required.
+model CaseRcm {
+  id           String    @id @db.Char(26)
+  caseId       String    @unique @map("case_id") @db.Char(26)
+  status       String    @default("pending")
+  decision     String?
+  remark       String?
+  actionedById String?   @map("actioned_by_id") @db.Char(26)
+  enteredAt    DateTime? @map("entered_at") @db.Timestamptz(6)
+  completedAt  DateTime? @map("completed_at") @db.Timestamptz(6)
+  data         Json      @default("{}")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@map("case_rcm")
+}
+
+/// EY DD: EY due diligence on a collection agency, after FCU DD (sql/0031). Needs the EY report to approve.
+model CaseEy {
+  id           String    @id @db.Char(26)
+  caseId       String    @unique @map("case_id") @db.Char(26)
+  status       String    @default("pending")
+  decision     String?
+  remark       String?
+  actionedById String?   @map("actioned_by_id") @db.Char(26)
+  enteredAt    DateTime? @map("entered_at") @db.Timestamptz(6)
+  completedAt  DateTime? @map("completed_at") @db.Timestamptz(6)
+  data         Json      @default("{}")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@map("case_ey")
+}
+
+/// NCM Approval: after EY DD for a collection agency (sql/0031). Remark always required; no reject.
+model CaseNcm {
+  id           String    @id @db.Char(26)
+  caseId       String    @unique @map("case_id") @db.Char(26)
+  status       String    @default("pending")
+  decision     String?
+  remark       String?
+  actionedById String?   @map("actioned_by_id") @db.Char(26)
+  enteredAt    DateTime? @map("entered_at") @db.Timestamptz(6)
+  completedAt  DateTime? @map("completed_at") @db.Timestamptz(6)
+  data         Json      @default("{}")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  case Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@map("case_ncm")
 }
 
 /// Captured third-party verification responses shown on the form (PAN / GST / bank / MSME),

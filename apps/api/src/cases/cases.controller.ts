@@ -299,7 +299,8 @@ export const createSchema = z
   .object({
     categoryKey: z.string().min(1),
     partners: z.array(partnerSchema).max(50).optional(),
-    references: z.array(referenceSchema).min(2, 'At least two references are required.').max(10),
+    // At least two, except for a collection agency, whose references are agencyReferences.
+    references: z.array(referenceSchema).max(10).default([]),
     rcLimits: z.array(rcLimitSchema).max(20).optional(),
     teamOverrides: teamOverridesSchema.optional(),
     proposerId: z.string().trim().min(1).max(40).optional(),
@@ -403,6 +404,13 @@ export const createSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (!categoryHasAgencyDetails(v.categoryKey) && v.references.length < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['references'],
+        message: 'At least two references are required.',
+      });
+    }
     // Agency details: the related-party question is required for a collection agency.
     if (categoryHasAgencyDetails(v.categoryKey) && !v.agencyRelatedParty) {
       ctx.addIssue({

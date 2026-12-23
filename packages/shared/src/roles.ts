@@ -16,6 +16,9 @@ export enum RoleKey {
   Sap = 'sap',
   Evaluation = 'evaluation',
   Scm = 'scm',
+  Rcm = 'rcm',
+  Ey = 'ey',
+  Ncm = 'ncm',
   Auditor = 'auditor',
   Vendor = 'vendor',
   FcuVendor = 'fcu_vendor',
@@ -179,13 +182,53 @@ export const ROLES: Record<RoleKey, RoleDefinition> = {
     key: RoleKey.Scm,
     label: 'SCM Approver',
     description:
-      'Collection agencies (Vendor Collection): acts after Evaluation Card. Reads the request, then approves or rejects it with a remark before the other reviews start.',
+      'Collection agencies (Vendor Collection): acts after Evaluation Card. Approves the request or sends it back to the proposer, with a remark, before RCM.',
+    builtIn: true,
+    permissions: [
+      P.VendorReadAll,
+      P.WorkflowStageView,
+      P.WorkflowStageApprove,
+      P.VendorViewSensitive,
+    ],
+  },
+  [RoleKey.Rcm]: {
+    key: RoleKey.Rcm,
+    label: 'RCM Approver',
+    description:
+      'Collection agencies (Vendor Collection): acts after SCM. Approves the request or sends it back to the proposer, with a remark, before the other reviews start.',
+    builtIn: true,
+    permissions: [
+      P.VendorReadAll,
+      P.WorkflowStageView,
+      P.WorkflowStageApprove,
+      P.VendorViewSensitive,
+    ],
+  },
+  [RoleKey.Ey]: {
+    key: RoleKey.Ey,
+    label: 'EY DD Reviewer',
+    description:
+      'Collection agencies (Vendor Collection): EY due diligence after FCU DD. Uploads the EY report, then approves, sends back or rejects.',
     builtIn: true,
     permissions: [
       P.VendorReadAll,
       P.WorkflowStageView,
       P.WorkflowStageApprove,
       P.WorkflowStageReject,
+      P.VendorViewSensitive,
+      P.DocumentUpload,
+    ],
+  },
+  [RoleKey.Ncm]: {
+    key: RoleKey.Ncm,
+    label: 'NCM Approver',
+    description:
+      'Collection agencies (Vendor Collection): acts after EY DD. Approves the request or sends it back to the proposer, with a remark, before Legal.',
+    builtIn: true,
+    permissions: [
+      P.VendorReadAll,
+      P.WorkflowStageView,
+      P.WorkflowStageApprove,
       P.VendorViewSensitive,
     ],
   },

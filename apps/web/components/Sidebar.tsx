@@ -60,6 +60,9 @@ const ADMIN_PERM = 'user:read';
 const STAGE_QUEUES: { role: string; label: string }[] = [
   { role: 'evaluation', label: 'Evaluation Card' },
   { role: 'scm', label: 'SCM Approval' },
+  { role: 'rcm', label: 'RCM Approval' },
+  { role: 'ey', label: 'EY DD Queue' },
+  { role: 'ncm', label: 'NCM Approval' },
   { role: 'infosec', label: 'InfoSec Queue' },
   { role: 'fcu', label: 'FCU Queue' },
   { role: 'operation', label: 'Operation Queue' },
@@ -332,6 +335,9 @@ function initials(name: string): string {
 
 function prettyRole(role?: string): string {
   if (role === 'scm') return 'SCM Approver';
+  if (role === 'rcm') return 'RCM Approver';
+  if (role === 'ey') return 'EY DD Reviewer';
+  if (role === 'ncm') return 'NCM Approver';
   if (!role) return 'Member';
   return role
     .split('_')

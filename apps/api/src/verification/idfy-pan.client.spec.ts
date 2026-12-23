@@ -93,8 +93,47 @@ describe('parsePanTask', () => {
 });
 
 describe('PAN outcome', () => {
+  it('verifies a company PAN from a real IDfy reply (Aadhaar seeding not applicable)', () => {
+    // The shape IDfy returned in a real check; the PAN, name and ids are made up.
+    const reply = [
+      {
+        action: 'verify_with_source',
+        completed_at: '2026-12-21T01:21:42+05:30',
+        created_at: '2026-12-21T01:21:41+05:30',
+        group_id: 'g1',
+        request_id: 'r1',
+        result: {
+          source_output: {
+            aadhaar_seeding_status: false,
+            dob_match: true,
+            input_details: {
+              input_dob: '2021-02-19',
+              input_name: 'SAMPLE PRIVATE LIMITED',
+              input_pan_number: 'AAACS1234A',
+            },
+            name_match: true,
+            pan_status: 'Existing and Valid. Not Applicable',
+            status: 'id_found',
+          },
+        },
+        status: 'completed',
+        task_id: 't1',
+        type: 'ind_pan',
+      },
+    ];
+    const state = parsePanTask(reply, 'r1');
+    expect(state).toMatchObject({
+      state: 'completed',
+      outcome: { panValid: true, nameMatch: true, dobMatch: true },
+    });
+    if (state.state !== 'completed') throw new Error('not completed');
+    expect(panCheckStatusOf(state.outcome)).toBe('verified');
+  });
+
   it('reads the PAN status text', () => {
     expect(isValidPanStatus('Existing and Valid. PAN is Operative')).toBe(true);
+    // A company: Aadhaar seeding does not apply.
+    expect(isValidPanStatus('Existing and Valid. Not Applicable')).toBe(true);
     for (const s of ['Invalid PAN', 'Not Valid', 'Fake PAN', 'Deleted', 'Deactivated', '']) {
       expect(isValidPanStatus(s)).toBe(false);
     }

@@ -100,6 +100,18 @@ describe('management structure by type of constitution', () => {
     return r.success ? [] : r.error.issues.map((i) => i.path.join('.'));
   };
 
+  it('requires two trade references, except from a collection agency', () => {
+    // A complete proprietorship case, otherwise valid.
+    const ok = {
+      ...base,
+      constitution: 'sole_proprietorship',
+      partners: [{ ...person, residencePhone: '01342255667' }],
+    };
+    expect(paths(ok)).toEqual([]);
+    expect(paths({ ...ok, references: [base.references[0]] })).toEqual(['references']);
+    const agency = { ...ok, categoryKey: 'vendor_collection', references: [] };
+    expect(paths(agency)).not.toContain('references');
+  });
   it('requires the type of constitution', () => {
     expect(paths({ ...base, partners: [] })).toContain('constitution');
   });
